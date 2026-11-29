@@ -121,7 +121,7 @@ with trusted publishing (OIDC), no token. Steps:
    `git tag v0.1.1 && git push origin v0.1.1`.
 
 The workflow refuses tags whose commit is not on `main` or whose name does
-not match `package.json`. It only runs `npm stage publish`; the trusted
+not match `package.json`. Before staging it points the README image paths (relative in the repo, so local previews show current images) at the tag on raw.githubusercontent.com, because npmjs.com does not reliably resolve relative images. It only runs `npm stage publish`; the trusted
 publisher on npmjs.com is set to staging only ("Allow npm publish" off). The
 version goes live after a maintainer approves it with 2FA:
 `npm stage list pptx-templates`, then `npm stage approve <stage-id>`

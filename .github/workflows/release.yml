@@ -87,6 +87,17 @@ jobs:
       # existing package). A version that is staged but not yet approved is
       # invisible to `npm view`, so re-running before approval fails: the
       # version number is already taken by the staged package.
+      # The README links its images relatively, so local and PR previews show
+      # the current files. npmjs.com does not reliably resolve relative image
+      # paths: point them at this tag, in this checkout only.
+      - name: README images to absolute URLs
+        run: |
+          sed -i "s#](docs/images/#](https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/docs/images/#g" README.md
+          if grep -n '](docs/images/' README.md; then
+            echo "::error::relative image paths left in README.md"
+            exit 1
+          fi
+
       - name: Stage
         run: |
           version="${GITHUB_REF_NAME#v}"
