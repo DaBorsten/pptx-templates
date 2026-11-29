@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bun run test:*)",
+      "Bash(bun run test:visual)",
+      "Bash(bun run test-coverage)",
+      "Bash(bun run lint)",
+      "Bash(bun run format:check)",
+      "Bash(bun run build)",
+      "Bash(bun run docs:ai)",
+      "Bash(bun run validate:pptx)",
+      "Bash(bun run check:powerpoint)",
+      "Bash(bunx tsc --noEmit)",
+      "Bash(docker desktop start)",
+      "Bash(docker info:*)",
+      "Bash(bun run typecheck)",
+      "Bash(bun run check)",
+      "Bash(bun run render:*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/format.mjs\""
+          }
+        ]
+      }
+    ]
+  }
+}

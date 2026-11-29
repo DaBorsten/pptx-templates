@@ -50,6 +50,14 @@ Good to know:
 
 - The suite is deliberately small: a handful of curated decks of 1–5 slides, using fonts shipped in the renderer image. Changing anything in `tools/render-pptx/Dockerfile` (base digest, thumbnailer version, fonts) invalidates all baselines — regenerate them in the same PR.
 
+## Looking at a deck (`render`)
+
+```
+bun run render __tests__/pptx-output/<file>.pptx [more.pptx …] [--width 1280]
+```
+
+Renders every slide of any deck to `__tests__/render-output/<file>/slide-<n>.png` with the same container as the visual regression, so you (or your AI agent) can inspect a generated deck without PowerPoint. Same caveat: LibreOffice is not PowerPoint.
+
 ## Contributing
 
 New features need a test with a template .pptx — prefer reusing the existing templates in `__tests__/pptx-templates/` over adding new binaries. If you are contributing with the help of an AI agent, point it at [AGENTS.md](https://github.com/DaBorsten/pptx-templates/blob/main/AGENTS.md) in the repo root, which states the full rule set for the test tiers.

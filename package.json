@@ -16,6 +16,7 @@
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"require('fs').cpSync('src/vendor','dist/vendor',{recursive:true})\"",
     "dev": "bun --watch src/dev.ts",
+    "typecheck": "tsc --noEmit",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "test-coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
     "test:visual": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.visual.config.ts",
@@ -25,10 +26,13 @@
     "docs:build": "bun run --cwd website build",
     "docs:serve": "bun run --cwd website serve",
     "validate:pptx": "node tools/fork/validate-pptx.mjs",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
+    "render": "node tools/fork/render-pptx.mjs",
+    "check:powerpoint": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/fork/check-powerpoint.ps1",
+    "lint": "oxlint .",
+    "lint:fix": "oxlint . --fix",
     "prettier": "prettier --config .prettierrc \"src/**/*.ts\" --write",
-    "format:check": "prettier --config .prettierrc \"src/extensions/**/*.ts\" --check"
+    "format:check": "prettier --config .prettierrc \"src/extensions/**/*.ts\" --check",
+    "check": "tsc --noEmit && oxlint . && prettier --config .prettierrc \"src/extensions/**/*.ts\" --check && node --experimental-vm-modules node_modules/jest/bin/jest.js"
   },
   "files": [
     "dist",
@@ -56,28 +60,22 @@
     "template-linter"
   ],
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.6",
     "@types/pixelmatch": "^7.1.0",
     "@types/pngjs": "^6.0.5",
     "@types/xmldom": "^0.1.34",
-    "@typescript-eslint/eslint-plugin": "^8.72.1",
-    "@typescript-eslint/parser": "^8.72.1",
-    "eslint": "^10.14.0",
-    "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-prettier": "^5.5.7",
+    "@typescript/native": "npm:typescript@^7.0.2",
     "eslint-plugin-unused-imports": "^4.4.1",
-    "globals": "^17.14.0",
     "jest": "^30.5.2",
+    "oxlint": "^1.95.0",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
     "pptx-thumbnailer": "0.1.0",
     "prettier": "^3.9.10",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
-    "typescript": "^6.0.3",
-    "typescript-eslint": "^8.72.1"
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "dependencies": {
     "@xmldom/xmldom": "0.9.12",
