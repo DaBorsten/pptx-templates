@@ -7,7 +7,7 @@
 **Fill PowerPoint templates with data.** Design the slide in PowerPoint, type
 `{{tags}}` into it, and render it from JavaScript or TypeScript.
 
-![A PowerPoint slide split in two: tags such as {{client}} and {{FOR}} on the left, the filled offer on the right](https://raw.githubusercontent.com/DaBorsten/pptx-templates/main/docs/images/readme-hero.webp)
+![A PowerPoint slide split in two: tags such as {{client}} and {{FOR}} on the left, the filled offer on the right](docs/images/readme-hero.webp)
 
 The library edits your .pptx instead of rebuilding it. Fonts, colors,
 positions, masters and layouts stay exactly as the designer left them, and the
@@ -104,7 +104,7 @@ replacement off:
 *File › Options › Proofing › AutoCorrect Options… › AutoFormat As You Type*,
 then uncheck *"Straight quotes" with “smart quotes”*.
 
-![PowerPoint dialogs: File, Options, Proofing, AutoCorrect Options, tab AutoFormat As You Type, with the smart quotes checkbox unchecked](https://raw.githubusercontent.com/DaBorsten/pptx-templates/main/docs/images/powerpoint-autocorrect-options.png)
+![PowerPoint dialogs: File, Options, Proofing, AutoCorrect Options, tab AutoFormat As You Type, with the smart quotes checkbox unchecked](docs/images/powerpoint-autocorrect-options.png)
 
 </details>
 
