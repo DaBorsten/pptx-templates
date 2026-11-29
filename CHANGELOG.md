@@ -6,6 +6,12 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+### Fixed
+
+- Adding a table column inside a horizontally merged cell (`setTable` with
+  `expand` in column mode) now widens the merge when the column is added
+  after its third or a later column.
+
 ## [0.4.0] - 2026-11-24
 
 Generating is several times faster, with the same slides. Most of the

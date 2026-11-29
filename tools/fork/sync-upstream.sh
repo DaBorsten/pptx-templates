@@ -10,6 +10,8 @@
 # - The fork uses Bun; upstream uses Yarn. Upstream's yarn.lock files are
 #   deleted again after the merge, and bun.lock is updated to match
 #   upstream's package.json changes. Bun reads Yarn's `resolutions` as-is.
+# - The fork lints with oxlint: eslint.config.mjs stays deleted. Port upstream
+#   rule changes to .oxlintrc.json by hand.
 # - Stops on any other conflict (see FORK.md for the few lines the fork
 #   touches in upstream files).
 # - Runs the typecheck and the test suite at the end. Nothing is pushed.
@@ -46,10 +48,10 @@ if ! git merge --no-edit upstream/main; then
       git add "$own"
     fi
   done
-  # Deleted in the fork (Bun), changed upstream: keep them deleted.
-  for lock in yarn.lock website/yarn.lock; do
-    if git diff --name-only --diff-filter=U | grep -qx "$lock"; then
-      git rm -q "$lock"
+  # Deleted in the fork (Bun, oxlint), changed upstream: keep them deleted.
+  for gone in yarn.lock website/yarn.lock eslint.config.mjs; do
+    if git diff --name-only --diff-filter=U | grep -qx "$gone"; then
+      git rm -q "$gone"
     fi
   done
   remaining="$(git diff --name-only --diff-filter=U)"
@@ -61,13 +63,13 @@ if ! git merge --no-edit upstream/main; then
   git commit --no-edit
 fi
 
-for lock in yarn.lock website/yarn.lock; do
-  if [ -e "$lock" ]; then
-    git rm -q "$lock"
+for gone in yarn.lock website/yarn.lock eslint.config.mjs; do
+  if [ -e "$gone" ]; then
+    git rm -q "$gone"
   fi
 done
 if ! git diff --cached --quiet; then
-  git commit -m "chore: drop upstream yarn.lock (the fork uses Bun)"
+  git commit -m "chore: drop upstream files the fork replaces"
 fi
 
 bun install

@@ -29,3 +29,6 @@ src/dev-customer.ts
 
 pptx-templates-*.tgz
 .impeccable
+
+# bun run render output
+__tests__/render-output/

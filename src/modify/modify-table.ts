@@ -483,7 +483,7 @@ export class ModifyTable {
 
     const hMerge = sourceCell.getAttribute('hMerge');
     if (hMerge) {
-      for (let findCol = colId - 1; colId >= 0; colId--) {
+      for (let findCol = colId - 1; findCol >= 0; findCol--) {
         const previousSibling = columns.item(findCol);
         if (!previousSibling) {
           break;
