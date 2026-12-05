@@ -6,6 +6,8 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
 ### Security
 
 - **Breaking:** new external hyperlinks only accept `http`, `https`,
@@ -626,7 +628,8 @@ for that history.
   into one `.png` part. The fallback now gets the same placeholder PNG that
   pptxgenjs 3.12 wrote.
 
-[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.3.9...v0.4.0
 [0.3.9]: https://github.com/DaBorsten/pptx-templates/compare/v0.3.8...v0.3.9
 [0.3.8]: https://github.com/DaBorsten/pptx-templates/compare/v0.3.7...v0.3.8
