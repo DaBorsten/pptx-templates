@@ -3,7 +3,10 @@ import { HyperlinkProcessor } from './hyperlink-processor';
 import { ShapeModificationCallback } from '../types/types';
 import { XmlDocument, XmlElement } from '../types/xml-types';
 import { XmlRelationshipHelper } from './xml-relationship-helper';
+import { XmlHelper } from './xml-helper';
+import { RPR_CHILD_ORDER } from './modify-text-helper';
 import { log } from './logger';
+import { assertLinkScheme } from '../extensions/link-scheme';
 
 interface RelationshipData {
   Id: string;
@@ -23,11 +26,13 @@ export default class ModifyHyperlinkHelper {
     if (isInternal) {
       return {
         Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide',
-        Target: `../slides/${target}`,
+        // a bare slide number (3, '3') names slide3.xml
+        Target: `../slides/${String(target).includes('.xml') ? target : `slide${target}.xml`}`,
         Id: '', // Will be set later
       };
     }
 
+    assertLinkScheme(target);
     return {
       Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
       Target: target.toString(),
@@ -42,12 +47,13 @@ export default class ModifyHyperlinkHelper {
     relId?: string,
   ): string {
     const relNodes = relation.getElementsByTagName('Relationship');
-    const newRelId = relId || `rId${XmlRelationshipHelper.getMaxId(relNodes, 'Id', true)}`;
+    const newRelId =
+      relId || `rId${XmlRelationshipHelper.getMaxId(relNodes, 'Id', true)}-created`;
 
     const newRel = relation.ownerDocument.createElement('Relationship');
     newRel.setAttribute('Id', newRelId);
     Object.entries(relData).forEach(([key, value]) => {
-      if (value) newRel.setAttribute(key, value);
+      if (value) newRel.setAttribute(key, XmlHelper.sanitizeAttr(value));
     });
 
     relNodes.item(0).parentNode.appendChild(newRel);
@@ -102,7 +108,11 @@ export default class ModifyHyperlinkHelper {
           run.appendChild(rPr);
         }
       }
-      rPr.appendChild(hyperlinkElement.createHlinkClick());
+      XmlHelper.insertInSchemaOrder(
+        rPr,
+        hyperlinkElement.createHlinkClick(),
+        RPR_CHILD_ORDER,
+      );
     });
   }
 

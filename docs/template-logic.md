@@ -289,13 +289,31 @@ are rejected as well:
   (also permitted by `allowStringPatterns`).
 - `repeat`, `padStart` and `padEnd` for more than 1,000,000 characters.
 
+These checks also apply when such a method is passed on as a callback
+(`list.map(''.match, text)`).
+
+Reflection is refused as well: `Object.getPrototypeOf`,
+`Object.setPrototypeOf`, `Object.getOwnPropertyDescriptor(s)`,
+`Object.defineProperty`/`defineProperties` and every `Reflect` method, even
+if you pass `Object` or `Reflect` in. Other `Object` helpers (`keys`,
+`values`, `entries`, `fromEntries`) work.
+
+Each evaluation of one expression has a budget: at most 1,000,000 steps
+(arrow function bodies included) and at most 20,000,000 characters or list
+items in the strings and lists it produces. One renderer runs at most
+200,000 `FOR` iterations in total, nested loops included. Going past a limit
+is a render error.
+
 ### Templates you did not write
 
 The interpreter keeps a template away from Node.js, not away from your data.
 A template can call every method of every value you pass in, so
 `{{items.pop()}}` changes your array and `{{user.delete()}}` calls your
-method. There is also no time limit: a template can still keep the process
-busy with large loops. For templates from people you do not trust:
+method. renderDeck and `flow()` evaluate a tag more than once, so such a
+change can happen several times. Sort a copy with `toSorted` instead of
+`sort`. The limits above bound the work per expression and per renderer,
+but not the total time of a large deck. For templates from people you do
+not trust:
 
 - Pass plain data (JSON-like copies), not model instances, database handles
   or libraries such as lodash.
@@ -353,6 +371,7 @@ pres.addSlide('TextReplace.pptx', 1, (slide) => {
 | `additionalJsContext` | | Extra helpers and constants. `data` takes precedence |
 | `strict` | `false` | Throw on unknown top-level names instead of treating them as `undefined` |
 | `allowStringPatterns` | `false` | Let `match`, `matchAll` and `search` take a string pattern (`name.match('^A')`). Only for templates you trust: a crafted pattern can block the process |
+| `allowedLinkSchemes` | | Schemes `{{LINK}}` and `<a href>` in `{{HTML}}` may use besides `http`, `https`, `mailto` and `tel`, e.g. `['file']`. See [allowed link schemes](./hyperlinks.md#allowed-link-schemes) |
 | `rejectNullish` | `false` | Throw when an insertion is `null` or `undefined` |
 | `errorHandler(error, command)` | | Called when a command fails. Its return value is used instead (inserted text, condition, list, …) |
 | `failFast` | `true` | `false`: keep going and throw one error listing all failed commands at the end |

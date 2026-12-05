@@ -85,16 +85,24 @@ const readImageFile = (file: string, imageRoot: string | undefined) => {
     );
   }
   const root = path.resolve(imageRoot);
-  const resolved = path.resolve(root, file);
-  const back = path.relative(root, resolved);
-  if (!back || back.startsWith('..') || path.isAbsolute(back)) {
+  const outside = (from: string, to: string) => {
+    const back = path.relative(from, to);
+    return !back || back.startsWith('..') || path.isAbsolute(back);
+  };
+  if (outside(root, path.resolve(root, file))) {
     throw new Error(`IMAGE: "${file}" is outside of the imageRoot folder`);
   }
+  let real: string;
   try {
-    return fs.readFileSync(resolved);
+    real = fs.realpathSync(path.resolve(root, file));
   } catch {
     throw new Error(`IMAGE: file "${file}" not found in ${root}`);
   }
+  // a symlink inside imageRoot may point anywhere
+  if (outside(fs.realpathSync(root), real)) {
+    throw new Error(`IMAGE: "${file}" is outside of the imageRoot folder`);
+  }
+  return fs.readFileSync(real);
 };
 
 /**
@@ -318,7 +326,9 @@ const createPicture = (
       el('p:cNvPr', {
         id,
         name: `Picture ${id}`,
-        ...(image.spec.alt ? { descr: image.spec.alt } : {}),
+        ...(image.spec.alt
+          ? { descr: XmlHelper.sanitizeAttr(image.spec.alt) }
+          : {}),
       }),
       el('p:cNvPicPr', {}, el('a:picLocks', { noChangeAspect: 1 })),
       el('p:nvPr'),

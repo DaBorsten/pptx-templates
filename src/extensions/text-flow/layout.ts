@@ -150,10 +150,10 @@ export const breakLines = (p: LayoutParagraph, width: number): number[] => {
       lineSize = 0;
       empty = true;
     };
+    // defTabSz="0" would divide by zero; 72 pt is PowerPoint's default
+    const tab = p.tabSize > 0 ? p.tabSize : 72;
     const advance = (g: Glyph) =>
-      g.tab
-        ? Math.max(Math.ceil((x + 0.01) / p.tabSize) * p.tabSize - x, 0)
-        : g.width;
+      g.tab ? Math.max(Math.ceil((x + 0.01) / tab) * tab - x, 0) : g.width;
 
     for (const w of words) {
       const wordWidth = w.glyphs.reduce((sum, g) => sum + g.width, 0);

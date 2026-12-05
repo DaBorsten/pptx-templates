@@ -35,11 +35,17 @@ export const tagSyntax = (
     : [delimiter, delimiter];
   const opening = options?.openingTag ?? open ?? '{{';
   const closing = options?.closingTag ?? close ?? '}}';
+  // an empty opening tag would match everywhere, `(?!)` never
+  if (!opening || !closing) {
+    throw new Error('The opening and closing tag must not be empty');
+  }
   return {
     opening,
     closing,
+    // A tag never contains the opening tag, so an unclosed one scans only to
+    // the next opening tag, not to the end of the text (quadratic).
     pattern: new RegExp(
-      `${escape(opening)}([\\s\\S]*?)${escape(closing)}`,
+      `${escape(opening)}((?:(?!${escape(opening)})[\\s\\S])*?)${escape(closing)}`,
       'g',
     ),
   };

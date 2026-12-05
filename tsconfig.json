@@ -8,6 +8,7 @@
     "target": "es2022",
     "moduleResolution": "bundler",
     "sourceMap": true,
+    "inlineSources": true,
     "rootDir": "src",
     "outDir": "dist",
     "lib": ["es2022"],

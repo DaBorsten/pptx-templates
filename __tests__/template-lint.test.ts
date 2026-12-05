@@ -376,6 +376,27 @@ describe('CLI', () => {
     expect((await run('nope')).stderr).toContain('Unknown command "nope"');
     expect((await run('lint', path.join(dir, 'missing.pptx'))).code).toBe(2);
     expect((await run('lint', '--help')).code).toBe(0);
+    // an option is no value; after -- everything is a file
+    expect((await run('lint', lintedDeck, '--data', '--json')).stderr).toContain(
+      '--data needs a value',
+    );
+    expect((await run('lint', '--', '--json')).stderr).toContain(
+      'Cannot read --json',
+    );
+  });
+
+  test('an unreadable deck does not stop the other decks', async () => {
+    const missing = path.join(dir, 'missing.pptx');
+    const { code, stdout, stderr } = await run(
+      'lint', '--json', lintedDeck, missing, lintedDeck,
+    );
+    expect(code).toBe(2);
+    expect(stderr).toContain(`Cannot read ${missing}`);
+    expect(Object.keys(JSON.parse(stdout))).toEqual([lintedDeck]);
+
+    const usage = await run('usage', '--json', missing, lintedDeck);
+    expect(usage.code).toBe(2);
+    expect(Object.keys(JSON.parse(usage.stdout).files)).toEqual([lintedDeck]);
   });
 });
 

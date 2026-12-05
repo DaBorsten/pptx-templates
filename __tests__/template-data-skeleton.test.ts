@@ -294,6 +294,26 @@ describe('CLI', () => {
     });
   });
 
+  test('a config never makes init write outside its folder', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pptx-init-escape-'));
+    fs.mkdirSync(path.join(root, 'project'));
+    fs.writeFileSync(path.join(root, 'project', 'a.pptx'), await deckOf(['{{titel}}']));
+    const config = path.join(root, 'project', 'pptx-templates.json');
+    const write = (data: string) =>
+      fs.writeFileSync(config, JSON.stringify({ templates: [{ files: 'a.pptx', data }] }));
+
+    write('../escaped/evil.json');
+    let result = await run('init', '--config', config);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('outside the config');
+    expect(fs.existsSync(path.join(root, 'escaped'))).toBe(false);
+
+    write(path.join(root, 'abs.json'));
+    result = await run('init', '--config', config);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('must be relative to the config file');
+  });
+
   test('rejects files together with --config', async () => {
     const { code, stderr } = await run('init', first, '--config', 'x.json');
     expect(code).toBe(2);

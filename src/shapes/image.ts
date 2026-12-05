@@ -2,6 +2,7 @@ import { FileHelper } from '../helper/file-helper';
 import { PptPaths } from '../helper/ppt-paths';
 import { XmlHelper } from '../helper/xml-helper';
 import { XmlRelationshipHelper } from '../helper/xml-relationship-helper';
+import { HyperlinkProcessor } from '../helper/hyperlink-processor';
 import { Shape } from '../classes/shape';
 import { RelationshipAttribute, XmlElement } from '../types/xml-types';
 import {
@@ -109,6 +110,15 @@ export class Image extends Shape implements IImage, IShapeAction {
     await this.setTargetElement();
     await this.updateTargetElementRelId();
     await this.processImageRelations(targetTemplate, targetSlideNumber);
+    // a picture's click link (a:hlinkClick) has its own relationship
+    await HyperlinkProcessor.copyMultipleHyperlinks(
+      this.targetElement,
+      this.sourceArchive,
+      this.sourceSlideNumber,
+      this.targetArchive,
+      this.targetSlideRelFile,
+      this.sourceElement,
+    );
 
     await this.applyImageCallbacks();
 
@@ -126,6 +136,15 @@ export class Image extends Shape implements IImage, IShapeAction {
 
     await this.updateTargetElementRelId();
     await this.processImageRelations(targetTemplate, targetSlideNumber);
+    // a picture's click link (a:hlinkClick) has its own relationship
+    await HyperlinkProcessor.copyMultipleHyperlinks(
+      this.targetElement,
+      this.sourceArchive,
+      this.sourceSlideNumber,
+      this.targetArchive,
+      this.targetSlideRelFile,
+      this.sourceElement,
+    );
 
     await this.applyImageCallbacks();
 
@@ -286,8 +305,11 @@ export class Image extends Shape implements IImage, IShapeAction {
       return;
     }
 
-    this.targetNumber = this.targetTemplate.incrementCounter('images');
-    this.targetFile = this.getTargetFileName();
+    // countImages() only counts image*, so the root may already hold mediaN.
+    do {
+      this.targetNumber = this.targetTemplate.incrementCounter('images');
+      this.targetFile = this.getTargetFileName();
+    } while (this.targetArchive.fileExists(PptPaths.media(this.targetFile)));
 
     await FileHelper.zipCopy(
       this.sourceArchive,

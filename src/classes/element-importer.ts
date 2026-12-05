@@ -101,14 +101,12 @@ export class ElementImporter {
         (ele) => ele.info?.hash === eleHash,
       );
       if (alreadyImported) {
-        const existingCallbacks = GeneralHelper.arrayify(element.callback);
-        const pushCallbacks = GeneralHelper.arrayify(
-          alreadyImported.info.callback,
-        );
+        // queued order: earlier callbacks first; a removeElement wins
         alreadyImported.info.callback = [
-          ...existingCallbacks,
-          ...pushCallbacks,
+          ...GeneralHelper.arrayify(alreadyImported.info.callback),
+          ...GeneralHelper.arrayify(element.callback),
         ];
+        if (element.mode === 'remove') alreadyImported.info.mode = 'remove';
       } else {
         info.hash = eleHash;
         element.info = info;

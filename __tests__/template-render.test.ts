@@ -174,4 +174,17 @@ describe('pptx-templates render', () => {
     expect(result.code).toBe(2);
     expect(result.stderr).toContain('expected a JSON object');
   });
+
+  test('refuses to overwrite the template with --out', async () => {
+    const copy = path.join(dir, 'Vorlage.pptx');
+    fs.copyFileSync(template, copy);
+    const before = fs.readFileSync(copy);
+    const data = path.join(dir, 'data.json');
+    for (const out of [copy, path.join(dir, '.', 'sub', '..', 'Vorlage.pptx')]) {
+      const result = await run(copy, '--data', data, '-o', out);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain('--out must not be the template');
+    }
+    expect(fs.readFileSync(copy).equals(before)).toBe(true);
+  });
 });

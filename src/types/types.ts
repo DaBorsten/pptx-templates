@@ -165,6 +165,13 @@ export type AutomizerParams = {
    * skip the failing modification and continue.
    */
   continueOnError?: boolean;
+  /**
+   * New external hyperlinks may use http, https, mailto and tel. List further
+   * schemes here, e.g. `['file']`, which also allows targets without a scheme
+   * (relative paths, `C:\…`, `\\host\share`). Links already in a
+   * template are copied unchecked.
+   */
+  allowedLinkSchemes?: string[];
 };
 export type StatusTracker = {
   current: number;
