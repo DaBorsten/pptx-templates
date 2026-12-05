@@ -351,3 +351,10 @@ describe('trailing line breaks', () => {
 test('missing body tag yields no paragraphs instead of throwing', () => {
   expect(new HtmlToMultiTextHelper().run('<p>no body</p>')).toEqual([]);
 });
+
+test('HTML nested too deeply gets a clear error', () => {
+  const depth = 50000;
+  expect(() => convert('<b>'.repeat(depth) + 'x' + '</b>'.repeat(depth))).toThrow(
+    'nested too deeply',
+  );
+});

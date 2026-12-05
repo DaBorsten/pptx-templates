@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CliIO, printable, style } from '../template-lint/cli';
+import { writeFile } from '../template-lint/init-cli';
 import { renderDeck, RenderDeckOptions } from './index';
 
 export const RENDER_USAGE = `Usage: pptx-templates render <file.pptx> --data <data.json> -o <out.pptx> [options]
@@ -40,14 +41,23 @@ type RenderArgs = {
 
 const parseRenderArgs = (args: string[]): RenderArgs => {
   const parsed: RenderArgs = { options: {}, help: false };
+  let endOfOptions = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (arg === '--' && !endOfOptions) {
+      endOfOptions = true;
+      continue;
+    }
     const value = () => {
       const next = args[++i];
-      if (next === undefined) throw new Error(`${arg} needs a value`);
+      // `--data --watch` must not take --watch as the file name
+      if (next === undefined || (next.startsWith('-') && next !== '-')) {
+        throw new Error(`${arg} needs a value`);
+      }
       return next;
     };
-    switch (arg) {
+    // after `--` everything is a file name
+    switch (endOfOptions ? undefined : arg) {
       case '-h':
       case '--help':
         parsed.help = true;
@@ -91,7 +101,9 @@ const parseRenderArgs = (args: string[]): RenderArgs => {
         parsed.color = false;
         break;
       default:
-        if (arg.startsWith('-')) throw new Error(`Unknown option ${arg}`);
+        if (!endOfOptions && arg.startsWith('-')) {
+          throw new Error(`Unknown option ${arg}`);
+        }
         if (parsed.file) throw new Error('render takes one .pptx file');
         parsed.file = arg;
     }
@@ -137,6 +149,15 @@ export const loadHelpers = (file: string): Record<string, unknown> => {
   return value as Record<string, unknown>;
 };
 
+/** Both paths name one existing file (also via case, `..` or a link). */
+const sameFile = (a: string, b: string): boolean => {
+  try {
+    return fs.realpathSync.native(a) === fs.realpathSync.native(b);
+  } catch {
+    return false; // one of them does not exist
+  }
+};
+
 /** `pptx-templates render …`; resolves to the exit code. */
 export const runRenderCommand = async (
   args: string[],
@@ -160,6 +181,10 @@ export const runRenderCommand = async (
   ].filter(Boolean);
   if (missing.length) {
     io.stderr(`Missing ${missing.join(', ')}.\n\n${RENDER_USAGE}\n`);
+    return 2;
+  }
+  if (sameFile(parsed.out, parsed.file)) {
+    io.stderr('--out must not be the template; it would be overwritten.\n');
     return 2;
   }
   const color = parsed.color ?? io.color ?? false;
@@ -194,7 +219,7 @@ export const runRenderCommand = async (
 
   try {
     fs.mkdirSync(path.dirname(path.resolve(parsed.out)), { recursive: true });
-    fs.writeFileSync(parsed.out, result);
+    writeFile(parsed.out, result);
   } catch (error) {
     io.stderr(
       `${printable(`Cannot write ${parsed.out}: ${(error as Error).message}`)}\n`,

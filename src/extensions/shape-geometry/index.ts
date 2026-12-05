@@ -205,6 +205,27 @@ const shapeSize = (spPr: XmlElement) => {
 const currentPreset = (spPr: XmlElement): string | undefined =>
   XmlHelper.getFirstDirectChild(spPr, ['a:prstGeom'])?.getAttribute('prst');
 
+/** The `val` adjust values of the current preset, minus `skip`. */
+const currentAdjustments = (
+  spPr: XmlElement,
+  prst: ShapePreset,
+  skip: string,
+): ShapeAdjustments => {
+  const known = PresetAdjustmentDefaults[prst] ?? {};
+  const prstGeom = XmlHelper.getFirstDirectChild(spPr, ['a:prstGeom']);
+  const avLst =
+    prstGeom && XmlHelper.getFirstDirectChild(prstGeom, ['a:avLst']);
+  const result: ShapeAdjustments = {};
+  for (const gd of Array.from(avLst?.getElementsByTagName('a:gd') ?? [])) {
+    const name = gd.getAttribute('name');
+    const val = /^val\s+(-?\d+)$/.exec(gd.getAttribute('fmla') ?? '');
+    if (val && name !== skip && Object.hasOwn(known, name)) {
+      result[name] = Number(val[1]);
+    }
+  }
+  return result;
+};
+
 /** Writes <a:prstGeom> into p:spPr, replacing a preset or custom geometry. */
 export const applyGeometry = (spPr: XmlElement, geometry: Geometry): void => {
   const doc = spPr.ownerDocument;
@@ -273,7 +294,19 @@ export const setCornerRadius =
     let geometry: Geometry;
     try {
       geometry = resolveGeometry(
-        { shape: preset, cornerRadius: radius },
+        {
+          shape: preset,
+          cornerRadius: radius,
+          // keep the other adjust values of the same preset
+          shapeAdjustments:
+            preset === current
+              ? currentAdjustments(
+                  spPr,
+                  preset,
+                  CORNER_RADIUS_ADJUSTMENTS[preset],
+                )
+              : undefined,
+        },
         shapeSize(spPr),
       );
     } catch (error) {

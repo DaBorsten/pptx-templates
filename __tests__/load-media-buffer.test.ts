@@ -231,3 +231,16 @@ describe('loadMediaBuffer', () => {
     expect(fs.existsSync(outputPath)).toBe(true);
   });
 });
+
+test('loadMedia does not overwrite a picture of the root template', async () => {
+  const buffer = fs.readFileSync(`${mediaDir}/test.png`);
+  const write = (prefix?: string) =>
+    new Automizer({ templateDir, outputDir, verbosity: 0 })
+      .loadRoot('RootTemplateWithImages.pptx')
+      .loadMediaBuffer('image1.png', buffer, prefix)
+      .write('load-media-clash.test.pptx');
+  await expect(write()).rejects.toThrow(
+    'ppt/media/image1.png already exists in the output',
+  );
+  await expect(write('own_')).resolves.toBeDefined();
+});

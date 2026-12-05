@@ -14,8 +14,17 @@ export type FontFaceInfo = {
   index: number;
   /** Lower-case family names (legacy and typographic). */
   families: string[];
+  /**
+   * The legacy family names (name ID 1) alone: "Arial Narrow" has the
+   * typographic family "Arial", but PowerPoint's "Arial" is not it.
+   */
+  legacyFamilies: string[];
   bold: boolean;
   italic: boolean;
+  /** usWeightClass (400 regular, 700 bold), 0 if unknown. */
+  weight: number;
+  /** usWidthClass (5 normal, lower is condensed), 0 if unknown. */
+  width: number;
 };
 
 type TableDirectory = Map<string, { offset: number; length: number }>;
@@ -25,13 +34,18 @@ type Source = {
   read(offset: number, length: number): Buffer;
 };
 
-const fileSource = (fd: number): Source => ({
-  read(offset, length) {
-    const buffer = Buffer.alloc(length);
-    const bytes = fs.readSync(fd, buffer, 0, length, offset);
-    return bytes === length ? buffer : buffer.subarray(0, bytes);
-  },
-});
+const fileSource = (fd: number): Source => {
+  const size = fs.fstatSync(fd).size;
+  return {
+    read(offset, length) {
+      // a lying table length must not allocate gigabytes
+      length = Math.max(0, Math.min(length, size - offset));
+      const buffer = Buffer.alloc(length);
+      const bytes = fs.readSync(fd, buffer, 0, length, offset);
+      return bytes === length ? buffer : buffer.subarray(0, bytes);
+    },
+  };
+};
 
 const bufferSource = (data: Buffer): Source => ({
   read: (offset, length) => data.subarray(offset, offset + length),
@@ -51,8 +65,8 @@ const faceOffsets = (source: Source): number[] => {
     }
     return [0];
   }
-  const count = header.readUInt32BE(8);
-  const offsets = source.read(12, count * 4);
+  const offsets = source.read(12, header.readUInt32BE(8) * 4);
+  const count = Math.floor(offsets.length / 4);
   return Array.from({ length: count }, (_, i) => offsets.readUInt32BE(i * 4));
 };
 
@@ -79,8 +93,11 @@ const readTable = (
   return entry ? source.read(entry.offset, entry.length) : undefined;
 };
 
-/** Family names (IDs 1 and 16) from the `name` table, lower case. */
-const familyNames = (name: Buffer | undefined): string[] => {
+/** Family names (ID 1, or IDs 1 and 16) from the `name` table, lower case. */
+const familyNames = (
+  name: Buffer | undefined,
+  ids: number[] = [1, 16],
+): string[] => {
   if (!name || name.length < 6) return [];
   const count = name.readUInt16BE(2);
   const strings = name.readUInt16BE(4);
@@ -90,7 +107,7 @@ const familyNames = (name: Buffer | undefined): string[] => {
     if (record + 12 > name.length) break;
     const platform = name.readUInt16BE(record);
     const id = name.readUInt16BE(record + 6);
-    if (id !== 1 && id !== 16) continue;
+    if (!ids.includes(id)) continue;
     const length = name.readUInt16BE(record + 8);
     const start = strings + name.readUInt16BE(record + 10);
     const raw = name.subarray(start, start + length);
@@ -111,26 +128,35 @@ const familyNames = (name: Buffer | undefined): string[] => {
 const styleOf = (
   os2: Buffer | undefined,
   head: Buffer | undefined,
-): { bold: boolean; italic: boolean } => {
+): Pick<FontFaceInfo, 'bold' | 'italic' | 'weight' | 'width'> => {
   if (os2 && os2.length >= 64) {
     const selection = os2.readUInt16BE(62);
     const weight = os2.readUInt16BE(4);
     return {
       bold: (selection & 0x20) !== 0 || weight >= 600,
       italic: (selection & 0x01) !== 0,
+      weight,
+      width: os2.readUInt16BE(6),
     };
   }
   const macStyle = head && head.length >= 46 ? head.readUInt16BE(44) : 0;
-  return { bold: (macStyle & 1) !== 0, italic: (macStyle & 2) !== 0 };
+  return {
+    bold: (macStyle & 1) !== 0,
+    italic: (macStyle & 2) !== 0,
+    weight: 0,
+    width: 0,
+  };
 };
 
 const describe = (source: Source, file: string): FontFaceInfo[] =>
   faceOffsets(source).map((offset, index) => {
     const tables = readDirectory(source, offset);
+    const name = readTable(source, tables, 'name');
     return {
       file,
       index,
-      families: familyNames(readTable(source, tables, 'name')),
+      families: familyNames(name),
+      legacyFamilies: familyNames(name, [1]),
       ...styleOf(
         readTable(source, tables, 'OS/2'),
         readTable(source, tables, 'head'),
@@ -171,7 +197,8 @@ export class FontFace {
     const hmtx = require('hmtx');
     const maxp = require('maxp');
     this.unitsPerEm = head.readUInt16BE(18) || 1000;
-    const metrics = hhea.readUInt16BE(34);
+    // 0 is invalid; treat it as one record instead of reading at -4
+    const metrics = Math.max(1, hhea.readUInt16BE(34));
     const glyphs = maxp.readUInt16BE(4);
     this.advances = new Uint16Array(Math.max(glyphs, metrics));
     for (let g = 0; g < this.advances.length; g++) {
@@ -179,7 +206,8 @@ export class FontFace {
       this.advances[g] =
         record + 2 <= hmtx.length ? hmtx.readUInt16BE(record) : 0;
     }
-    this.cmap = parseCmap(require('cmap'));
+    // a copy: a subarray would keep the whole font file in the cache
+    this.cmap = parseCmap(Buffer.from(require('cmap')));
   }
 
   /** Advance width of one character in em (1 = font size). */

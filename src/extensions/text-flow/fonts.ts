@@ -128,7 +128,14 @@ const faceOf = (info: FontFaceInfo): FontFace => {
   const key = `${info.file}#${info.index}`;
   let face = faceCache.get(key);
   if (!face) {
-    face = FontFace.load(info);
+    try {
+      face = FontFace.load(info);
+    } catch (error) {
+      throw new Error(
+        `flow(): cannot read font ${info.file}: ${(error as Error).message}`,
+        { cause: error },
+      );
+    }
     faceCache.set(key, face);
   }
   return face;
@@ -173,16 +180,33 @@ export class FontRegistry {
   ): FontFaceInfo | undefined {
     const score = (f: FontFaceInfo) =>
       (f.bold === bold ? 2 : 0) + (f.italic === italic ? 1 : 0);
+    // Style first; then the legacy name ("Arial", not "Arial Narrow" with
+    // the typographic family "Arial"), normal width, the weight closest to
+    // 400 or 700. The first face wins a full tie.
+    const rank = (f: FontFaceInfo) => [
+      score(f),
+      f.legacyFamilies?.includes(family) ? 1 : 0,
+      f.width === 5 ? 1 : 0,
+      -Math.abs((f.weight || (f.bold ? 700 : 400)) - (bold ? 700 : 400)),
+    ];
+    const better = (a: FontFaceInfo, b: FontFaceInfo) => {
+      const ra = rank(a);
+      const rb = rank(b);
+      const i = ra.findIndex((v, k) => v !== rb[k]);
+      return i !== -1 && ra[i] > rb[i];
+    };
     const best = (faces: FontFaceInfo[]) => {
       const candidates = faces.filter((f) => f.families.includes(family));
       if (!candidates.length) return undefined;
-      return candidates.reduce((b, f) => (score(f) > score(b) ? f : b));
+      return candidates.reduce((b, f) => (better(f, b) ? f : b));
     };
     // The system fonts come after `folders` and only replace a face that
     // does not match exactly: reading them (hundreds of files on Windows)
     // is needed only then
     const own = best(this.ownFaces());
-    if (own && score(own) === 3) return own;
+    if (own && score(own) === 3 && own.legacyFamilies.includes(family)) {
+      return own;
+    }
     return best(this.faces());
   }
 

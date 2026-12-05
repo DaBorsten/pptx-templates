@@ -25,25 +25,25 @@ export default class ModifyCleanupHelper {
 
     // Remove all types of fill elements
     // 1. solidFill - used for solid color backgrounds
-    const solidFill = spPr.getElementsByTagName('a:solidFill')[0];
+    const solidFill = XmlHelper.getFirstDirectChild(spPr, ['a:solidFill']);
     if (solidFill) {
       XmlHelper.remove(solidFill);
     }
 
     // 2. gradFill - used for gradient backgrounds
-    const gradFill = spPr.getElementsByTagName('a:gradFill')[0];
+    const gradFill = XmlHelper.getFirstDirectChild(spPr, ['a:gradFill']);
     if (gradFill) {
       XmlHelper.remove(gradFill);
     }
 
     // 3. pattFill - used for pattern backgrounds
-    const pattFill = spPr.getElementsByTagName('a:pattFill')[0];
+    const pattFill = XmlHelper.getFirstDirectChild(spPr, ['a:pattFill']);
     if (pattFill) {
       XmlHelper.remove(pattFill);
     }
 
     // 4. grpFill - used when inheriting fill from parent group
-    const grpFill = spPr.getElementsByTagName('a:grpFill')[0];
+    const grpFill = XmlHelper.getFirstDirectChild(spPr, ['a:grpFill']);
     if (grpFill) {
       XmlHelper.remove(grpFill);
     }

@@ -131,6 +131,9 @@ export const readConfig = (file: string): TemplatesConfig => {
       if (e[key] === undefined) continue;
       if (typeof e[key] !== 'string')
         fail(file, `${at}: "${key}" must be a path`);
+      if (path.isAbsolute(e[key] as string)) {
+        fail(file, `${at}: "${e[key]}" must be relative to the config file`);
+      }
       for (const [, name] of (e[key] as string).matchAll(PLACEHOLDER)) {
         // Every pattern must provide it, else the path cannot be built
         const inAll = (patterns as string[]).every((p) =>
@@ -215,7 +218,7 @@ const matchPattern = (
     const segment = segments[index];
     const last = index === segments.length - 1;
     if (segment === '**') {
-      targets.push({ dir, accepts: () => true });
+      targets.push({ dir, accepts: () => true, optional: true });
       walk(dir, index + 1, captures); // zero folders
       for (const entry of listDir(dir)) {
         if (entry.isDirectory() && !skipDir(entry.name)) {
@@ -225,11 +228,19 @@ const matchPattern = (
       return;
     }
     const regexp = segmentRegExp(segment);
-    targets.push({ dir, accepts: (name) => regexp.test(name) });
+    targets.push({
+      dir,
+      accepts: (name) => regexp.test(name),
+      optional: true,
+    });
     for (const entry of listDir(dir)) {
       const m = regexp.exec(entry.name);
       if (!m) continue;
-      const found = { ...captures };
+      // no prototype: `{constructor}` or `{__proto__}` are plain names
+      const found: Record<string, string> = Object.assign(
+        Object.create(null),
+        captures,
+      );
       let agrees = true;
       for (const [name, value] of Object.entries(m.groups ?? {})) {
         if (name in found && nameKey(found[name]) !== nameKey(value)) {
@@ -248,7 +259,7 @@ const matchPattern = (
       }
     }
   };
-  walk(start, i, {});
+  walk(start, i, Object.create(null));
   return { matches, targets };
 };
 

@@ -43,14 +43,23 @@ type InitArgs = {
 
 const parseInitArgs = (args: string[]): InitArgs => {
   const parsed: InitArgs = { files: [], options: {}, help: false };
+  let endOfOptions = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (arg === '--' && !endOfOptions) {
+      endOfOptions = true;
+      continue;
+    }
     const value = () => {
       const next = args[++i];
-      if (next === undefined) throw new Error(`${arg} needs a value`);
+      // `--data --watch` must not take --watch as the file name
+      if (next === undefined || (next.startsWith('-') && next !== '-')) {
+        throw new Error(`${arg} needs a value`);
+      }
       return next;
     };
-    switch (arg) {
+    // after `--` everything is a file name
+    switch (endOfOptions ? undefined : arg) {
       case '-h':
       case '--help':
         parsed.help = true;
@@ -79,7 +88,9 @@ const parseInitArgs = (args: string[]): InitArgs => {
         parsed.color = false;
         break;
       default:
-        if (arg.startsWith('-')) throw new Error(`Unknown option ${arg}`);
+        if (!endOfOptions && arg.startsWith('-')) {
+          throw new Error(`Unknown option ${arg}`);
+        }
         parsed.files.push(arg);
     }
   }
@@ -115,7 +126,7 @@ const readExisting = (file: string): Record<string, unknown> | undefined => {
 };
 
 /** Replaces `file` in one step, so a failed write leaves the old one. */
-const writeFile = (file: string, text: string): void => {
+export const writeFile = (file: string, text: string | Buffer): void => {
   const temp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(temp, text);
@@ -171,12 +182,19 @@ const configTargets = (
   };
   const byData = new Map<string, Target>();
   const notes: string[] = [];
+  const base = path.resolve(path.dirname(configFile));
   for (const job of resolved.jobs) {
     if (!job.dataFile) {
       notes.push(`${job.file} has no "data" in ${configFile}; skipped.`);
       continue;
     }
     const key = path.resolve(job.dataFile);
+    // init writes there: never outside the config's folder ("../x.json")
+    if (!key.startsWith(base + path.sep)) {
+      throw new Error(
+        `${configFile}: "data" ${job.dataFile} is outside the config's folder; init does not write there`,
+      );
+    }
     if (!byData.has(key)) {
       byData.set(key, { out: job.dataFile, decks: [], options });
     }

@@ -93,6 +93,20 @@ test('file paths need imageRoot and stay inside it', async () => {
   await expect(
     renderDeck(pptx, { logo: 'images/none.png' }, { imageRoot: dir }),
   ).rejects.toThrow(/file "images\/none.png" not found/);
+
+  // a link inside imageRoot to a folder outside it (a junction: no admin
+  // rights needed on Windows)
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'pptx-elsewhere-'));
+  try {
+    fs.writeFileSync(path.join(elsewhere, 'secret.png'), png);
+    fs.symlinkSync(elsewhere, path.join(dir, 'linked'), 'junction');
+    await expect(
+      renderDeck(pptx, { logo: 'linked/secret.png' }, { imageRoot: dir }),
+    ).rejects.toThrow(/outside of the imageRoot folder/);
+  } finally {
+    fs.rmSync(path.join(dir, 'linked'), { force: true, recursive: true });
+    fs.rmSync(elsewhere, { recursive: true, force: true });
+  }
 });
 
 test('the data skeleton names image paths and leaves them null', async () => {

@@ -492,6 +492,27 @@ test('HTML inserts formatted paragraphs, LINK inserts hyperlinks', async () => {
   expect(rel(ids[2][1]).getAttribute('Target')).toBe('../slides/slide1.xml');
 });
 
+test('LINK refuses odd slide numbers and keeps the rels well-formed', async () => {
+  for (const [url, message] of [
+    ['2.5', /whole number from 1/],
+    ['0', /whole number from 1/],
+    ['({ url: null })', /LINK needs a url/],
+  ] as const) {
+    await expect(
+      renderShape('template-logic-link-odd.test.pptx', [[`{{LINK ${url}}}`]], {}),
+    ).rejects.toThrow(message);
+  }
+
+  await renderShape('template-logic-link-ctrl.test.pptx', [['{{LINK site}}']], {
+    site: 'https://example.com/\u0001a\uFFFF',
+  });
+  const rels = await expectXml(
+    'template-logic-link-ctrl.test.pptx',
+    'ppt/slides/_rels/slide2.xml.rels',
+  );
+  expect(rels.raw()).toContain('Target="https://example.com/a"');
+});
+
 test('async data, additionalJsContext, delimiters, line breaks', async () => {
   const { texts, slide } = await renderShape(
     'template-logic-options.test.pptx',

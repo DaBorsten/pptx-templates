@@ -1,4 +1,7 @@
+import { posix } from 'path';
 import { FileHelper } from '../helper/file-helper';
+import { log } from '../helper/logger';
+import { PptPaths } from '../helper/ppt-paths';
 import { XmlHelper } from '../helper/xml-helper';
 import { XmlRelationshipHelper } from '../helper/xml-relationship-helper';
 import { Shape } from '../classes/shape';
@@ -14,6 +17,10 @@ import { IShapeAction } from '../interfaces/ishape-action';
 import { RootPresTemplate } from '../interfaces/root-pres-template';
 import IArchive from '../interfaces/iarchive';
 import { TargetByRelIdMap } from '../constants/constants';
+import { ContentTypeExtension } from '../enums/content-type-map';
+
+const PARTS = ['data', 'colors', 'drawing', 'layout', 'quickStyle'] as const;
+type DiagramPart = (typeof PARTS)[number];
 
 export class Diagram extends Shape implements IShapeAction {
   sourceElement: XmlElement;
@@ -123,6 +130,17 @@ export class Diagram extends Shape implements IShapeAction {
       this.relTypeDrawing,
       `../diagrams/drawing${this.targetNumber}.xml`,
     );
+    await this.updateDrawingRelId();
+  }
+
+  /** The data part names its drawing by a slide rel id: the new one. */
+  private async updateDrawingRelId(): Promise<void> {
+    const dataFile = `ppt/diagrams/data${this.targetNumber}.xml`;
+    const data = await XmlHelper.getXmlFromArchive(this.targetArchive, dataFile);
+    const ext = data.getElementsByTagName('dsp:dataModelExt').item(0);
+    if (!ext) return;
+    ext.setAttribute('relId', this.createdRids[this.relTypeDrawing]);
+    XmlHelper.writeXmlToArchive(this.targetArchive, dataFile, data);
   }
 
   async clone(): Promise<void> {
@@ -142,37 +160,127 @@ export class Diagram extends Shape implements IShapeAction {
     });
   }
 
+  /**
+   * Source paths of the parts, from the rel ids of the shape on the source
+   * slide: the parts of one diagram need not share a number (data1.xml with
+   * layout3.xml). Falls back to `<part><sourceNumber>.xml`.
+   */
+  private async sourceParts(): Promise<Record<DiagramPart, string>> {
+    const parts = Object.fromEntries(
+      PARTS.map((part) => [part, `ppt/diagrams/${part}${this.sourceNumber}.xml`]),
+    ) as Record<DiagramPart, string>;
+    const relsFile = PptPaths.relsOf(this.sourceSlideFile);
+    if (
+      !this.sourceRid ||
+      !this.sourceArchive.fileExists(this.sourceSlideFile) ||
+      !this.sourceArchive.fileExists(relsFile)
+    ) {
+      return parts;
+    }
+    const rels = await XmlHelper.getXmlFromArchive(this.sourceArchive, relsFile);
+    const targetOf = (id: string | null): string | undefined => {
+      const rel = Array.from(rels.getElementsByTagName('Relationship')).find(
+        (r) => r.getAttribute('Id') === id,
+      );
+      const target = rel?.getAttribute('Target');
+      if (!target || rel.getAttribute('TargetMode') === 'External') return;
+      const file = posix.join(posix.dirname(this.sourceSlideFile), target);
+      return this.sourceArchive.fileExists(file) ? file : undefined;
+    };
+    const slide = await XmlHelper.getXmlFromArchive(
+      this.sourceArchive,
+      this.sourceSlideFile,
+    );
+    const relIds = Array.from(slide.getElementsByTagName('dgm:relIds')).find(
+      (e) => e.getAttribute('r:dm') === this.sourceRid,
+    );
+    if (!relIds) return parts;
+    const found: Partial<Record<DiagramPart, string>> = {
+      data: targetOf(relIds.getAttribute('r:dm')),
+      layout: targetOf(relIds.getAttribute('r:lo')),
+      quickStyle: targetOf(relIds.getAttribute('r:qs')),
+      colors: targetOf(relIds.getAttribute('r:cs')),
+    };
+    if (found.data) {
+      const data = await XmlHelper.getXmlFromArchive(
+        this.sourceArchive,
+        found.data,
+      );
+      found.drawing = targetOf(
+        data.getElementsByTagName('dsp:dataModelExt').item(0)?.getAttribute(
+          'relId',
+        ),
+      );
+    }
+    for (const part of PARTS) parts[part] = found[part] ?? parts[part];
+    return parts;
+  }
+
   async copyFiles(): Promise<void> {
+    const sources = await this.sourceParts();
+    for (const part of PARTS) {
+      const target = `ppt/diagrams/${part}${this.targetNumber}.xml`;
+      await FileHelper.zipCopy(
+        this.sourceArchive,
+        sources[part],
+        this.targetArchive,
+        target,
+      );
+      await this.copyPartRels(sources[part], target);
+    }
+  }
+
+  /**
+   * Copies the `_rels` of a part (pictures in a picture SmartArt), and the
+   * pictures under a new name, as for chart user shapes. The target copy is
+   * edited: the source DOM is cached and shared by later clones.
+   */
+  private async copyPartRels(source: string, target: string): Promise<void> {
+    const sourceRels = PptPaths.relsOf(source);
+    if (!this.sourceArchive.fileExists(sourceRels)) return;
+    const targetRels = PptPaths.relsOf(target);
     await FileHelper.zipCopy(
       this.sourceArchive,
-      `ppt/diagrams/data${this.sourceNumber}.xml`,
+      sourceRels,
       this.targetArchive,
-      `ppt/diagrams/data${this.targetNumber}.xml`,
+      targetRels,
     );
-    await FileHelper.zipCopy(
-      this.sourceArchive,
-      `ppt/diagrams/colors${this.sourceNumber}.xml`,
+    const relsXml = await XmlHelper.getXmlFromArchive(
       this.targetArchive,
-      `ppt/diagrams/colors${this.targetNumber}.xml`,
+      targetRels,
     );
-    await FileHelper.zipCopy(
-      this.sourceArchive,
-      `ppt/diagrams/drawing${this.sourceNumber}.xml`,
-      this.targetArchive,
-      `ppt/diagrams/drawing${this.targetNumber}.xml`,
-    );
-    await FileHelper.zipCopy(
-      this.sourceArchive,
-      `ppt/diagrams/layout${this.sourceNumber}.xml`,
-      this.targetArchive,
-      `ppt/diagrams/layout${this.targetNumber}.xml`,
-    );
-    await FileHelper.zipCopy(
-      this.sourceArchive,
-      `ppt/diagrams/quickStyle${this.sourceNumber}.xml`,
-      this.targetArchive,
-      `ppt/diagrams/quickStyle${this.targetNumber}.xml`,
-    );
+    for (const rel of Array.from(relsXml.getElementsByTagName('Relationship'))) {
+      const type = rel.getAttribute('Type');
+      const relTarget = rel.getAttribute('Target');
+      if (rel.getAttribute('TargetMode') !== 'External') {
+        if (type?.endsWith('/image') && relTarget.startsWith('../media/')) {
+          const file = relTarget.slice('../media/'.length);
+          const extension = posix
+            .extname(file)
+            .slice(1) as ContentTypeExtension;
+          const name = `${file}-diagram-${this.targetNumber}.${extension}`;
+          await this.appendImageExtensionToContentType(extension);
+          await FileHelper.zipCopy(
+            this.sourceArchive,
+            PptPaths.media(file),
+            this.targetArchive,
+            PptPaths.media(name),
+          );
+          rel.setAttribute('Target', `../media/${name}`);
+        } else {
+          log.warn(
+            `Diagram part ${source} relates to ${relTarget} (${type}); ` +
+              'copied unchanged, it may not resolve in the output.',
+          );
+        }
+      }
+      this.targetArchive.contentTracker?.trackRelation(targetRels, {
+        Id: rel.getAttribute('Id'),
+        Target: rel.getAttribute('Target'),
+        Type: type,
+      });
+    }
+    XmlHelper.writeXmlToArchive(this.targetArchive, targetRels, relsXml);
   }
 
   async appendTypes(): Promise<void> {

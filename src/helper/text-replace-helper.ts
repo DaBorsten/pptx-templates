@@ -194,7 +194,8 @@ export default class TextReplaceHelper {
     replace: string,
     by: ReplaceTextReplacement,
   ): void {
-    const replacedText = sourceText.replace(replace, by.text);
+    // a function: `$&`, `$'` and `$$` in the data are text, not patterns
+    const replacedText = sourceText.replace(replace, () => by.text);
     ModifyTextHelper.content(replacedText)(textNode);
 
     if (by.style) {

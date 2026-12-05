@@ -157,6 +157,26 @@ describe('modify.setGeometry / modify.setCornerRadius', () => {
     expect(kept.adjustments).toEqual({ adj1: 'val 5000', adj2: 'val 0' });
   });
 
+  test('setCornerRadius keeps the other adjust values of the preset', async () => {
+    const file = 'shape-geometry-keep-adj.test.pptx';
+    await newAutomizer()
+      .loadRoot('RootTemplate.pptx')
+      .load('SlideWithImages.pptx', 'images')
+      .addSlide('images', 2, (slide) => {
+        slide.modifyElement('imagePNG', [
+          modify.setGeometry('round2DiagRect', { adj2: 12000 }),
+          modify.setCornerRadius('5%'),
+        ]);
+      })
+      .write(file);
+
+    const doc = (await expectXml(file, 'ppt/slides/slide2.xml')).doc();
+    expect(geometry(findShape(doc, 'imagePNG')).adjustments).toEqual({
+      adj1: 'val 5000',
+      adj2: 'val 12000',
+    });
+  });
+
   test.each<[string, () => (element: XmlElement) => void, RegExp]>([
     [
       'unknown preset',

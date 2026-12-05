@@ -1,6 +1,8 @@
 import { ArchiveError } from '../../errors';
 import Archive from './archive';
-import { promises as fsPromises } from 'fs';
+import fs, { promises as fsPromises } from 'fs';
+import { createHash, randomUUID } from 'crypto';
+import path from 'path';
 import JSZip, { InputType } from 'jszip';
 import {
   ArchiveParams,
@@ -85,12 +87,49 @@ export default class ArchiveFs extends Archive implements IArchive {
       return;
     }
 
-    await extractToFolder(file, targetDir);
+    // extract beside the target and rename, so a parallel instance never
+    // sees a half-extracted template
+    const tmpDir = targetDir.slice(0, -1) + '.' + randomUUID();
+    try {
+      await extractToFolder(file, tmpDir);
+      await ArchiveFs.renameDir(tmpDir, targetDir);
+    } catch (error) {
+      await fsPromises.rm(tmpDir, { recursive: true, force: true });
+      if (!exists(targetDir)) {
+        throw error;
+      }
+    }
+  }
+
+  /**
+   * Windows refuses a rename with EPERM/EACCES/EBUSY while another rename to
+   * the same target runs or a scanner holds the fresh files; retry briefly.
+   * Resolves without renaming once a parallel instance created the target.
+   */
+  static async renameDir(from: string, to: string): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fsPromises.rename(from, to);
+        return;
+      } catch (error) {
+        if (exists(to)) return;
+        const code = (error as NodeJS.ErrnoException).code;
+        const transient = ['EPERM', 'EACCES', 'EBUSY'].includes(code);
+        if (!transient || attempt >= 10) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+      }
+    }
   }
 
   getTemplateDir(file: string): string {
     const info = FileHelper.getFileInfo(file);
-    this.templateDir = this.templatesDir + info.base + '/';
+    // the same file name in another folder, or an edited file, is another template
+    const stat = exists(file) ? fs.statSync(file) : undefined;
+    const key = createHash('sha256')
+      .update(path.resolve(file) + '|' + stat?.size + '|' + stat?.mtimeMs)
+      .digest('hex')
+      .slice(0, 16);
+    this.templateDir = this.templatesDir + info.base + '-' + key + '/';
     return this.templateDir;
   }
 
@@ -102,6 +141,8 @@ export default class ArchiveFs extends Archive implements IArchive {
   }
 
   fileExists(file: string) {
+    // not extracted yet: nothing exists (getPath has no folder to join)
+    if (!this.archive) return false;
     return exists(this.getPath(file));
   }
 
@@ -135,15 +176,27 @@ export default class ArchiveFs extends Archive implements IArchive {
   }
 
   getPath(file: string): string {
-    if (this.isRoot) {
-      return this.workDir + file;
+    return ArchiveFs.inside(this.isRoot ? this.workDir : this.templateDir, file);
+  }
+
+  /**
+   * Joins a part path (often taken from a template's rels) onto dir and
+   * refuses one that leaves it, e.g. `ppt/media/../../../../etc/passwd`.
+   */
+  static inside(dir: string, file: string): string {
+    const root = path.resolve(dir);
+    const target = path.resolve(root, file);
+    if (target !== root && !target.startsWith(root + path.sep)) {
+      throw new ArchiveError('Part path leaves the archive: ' + file, {
+        file,
+      });
     }
-    return this.templateDir + file;
+    return dir + file;
   }
 
   async write(file: string, data: string | Buffer): Promise<this> {
     await this.ensureOpen();
-    const filename = this.workDir + file;
+    const filename = ArchiveFs.inside(this.workDir, file);
     ensureDirectoryExistence(filename);
     await fsPromises.writeFile(filename, data);
     return this;

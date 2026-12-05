@@ -43,9 +43,13 @@ export default class CellIdHelper {
     }
   }
 
+  /** Zero-based column index to its letters: 0 → A, 25 → Z, 26 → AA. */
   static increment(letterNumber: number): string {
-    const Generator = new this('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
-    return Generator.start(letterNumber).next();
+    let letters = '';
+    for (let n = letterNumber + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+      letters = String.fromCharCode(65 + ((n - 1) % 26)) + letters;
+    }
+    return letters;
   }
 
   static setRange(range: string, colId: number, length?: number): string {

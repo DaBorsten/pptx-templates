@@ -15,7 +15,7 @@ import { XmlHelper } from './xml-helper';
  * child set is reordered instead of relying on insertion order - a wrong
  * sequence makes PowerPoint ask to repair the file.
  */
-const RPR_CHILD_ORDER = [
+export const RPR_CHILD_ORDER = [
   'a:ln',
   'a:noFill',
   'a:solidFill',
@@ -47,12 +47,25 @@ export default class ModifyTextHelper {
   static setText =
     (text: number | string) =>
     (element: XmlElement): void => {
-      const paragraphs = element.getElementsByTagName('a:p');
+      const paragraphs = Array.from(element.getElementsByTagName('a:p'));
+      const first = paragraphs[0];
+      if (first && !first.getElementsByTagName('a:r').length) {
+        // an empty first paragraph: take over a later run (and its
+        // formatting), or make one; the later paragraphs are removed below
+        const doc = element.ownerDocument;
+        let run = element.getElementsByTagName('a:r')[0];
+        if (!run) {
+          run = doc.createElement('a:r');
+          run.appendChild(doc.createElement('a:t'));
+        }
+        const end = first.getElementsByTagName('a:endParaRPr')[0];
+        first.insertBefore(run, end ?? null);
+      }
       const length = paragraphs.length;
       for (let i = 0; i < length; i++) {
         const paragraph = paragraphs[i];
         if (i === 0) {
-          const blocks = element.getElementsByTagName('a:r');
+          const blocks = Array.from(paragraph.getElementsByTagName('a:r'));
           const length = blocks.length;
           for (let j = 0; j < length; j++) {
             const block = blocks[j];

@@ -28,6 +28,7 @@ import { fillWithImage, ImageTarget, loadImage, placeImages } from './images';
 import { cloneXml } from './clone';
 import { flowArguments, FlowShown, SlideStyles, TextFlow } from '../text-flow';
 import { log } from '../../helper/logger';
+import { assertLinkScheme, runWithLinkSchemes } from '../link-scheme';
 
 /** Access to the slide beyond its XML, resolved on first use. */
 export type RenderContext = {
@@ -247,7 +248,11 @@ export class TemplateRenderError extends Error {
   }
 }
 
+/** FOR iterations one renderer may run; nesting multiplies, so cap the total. */
+const MAX_LOOP_ITERATIONS = 200_000;
+
 export class TemplateRenderer {
+  private loopIterations = 0;
   private readonly opening: string;
   private readonly tagPattern: RegExp;
   private readonly evaluation: EvaluateOptions;
@@ -1026,6 +1031,11 @@ export class TemplateRenderer {
         });
         const entries = Array.isArray(value) ? value : [];
         for (let idx = 0; idx < entries.length; idx++) {
+          if (++this.loopIterations > MAX_LOOP_ITERATIONS) {
+            throw new TemplateRenderError(
+              `More than ${MAX_LOOP_ITERATIONS} FOR iterations ("${block.expr.source}")`,
+            );
+          }
           const loopScope = new Scope(
             {
               [block.variable]: entries[idx],
@@ -1316,7 +1326,7 @@ export class TemplateRenderer {
         if (loaded.spec.alt) {
           holder
             .getElementsByTagName('p:cNvPr')[0]
-            ?.setAttribute('descr', loaded.spec.alt);
+            ?.setAttribute('descr', XmlHelper.sanitizeAttr(loaded.spec.alt));
         }
       } catch (error) {
         await this.fail(tag, error);
@@ -1464,15 +1474,17 @@ export class TemplateRenderer {
     const document = /<body[\s>]/i.test(html)
       ? html
       : `<html><body>${html}</body></html>`;
-    new MultiTextHelper(host, relations).run(
-      new HtmlToMultiTextHelper().run(document),
+    runWithLinkSchemes(this.options.allowedLinkSchemes, () =>
+      new MultiTextHelper(host, relations).run(
+        new HtmlToMultiTextHelper().run(document),
+      ),
     );
     return this.childElements(scratch, 'a:p');
   }
 
   private toLink(value: unknown): { link: Link; label: string } {
     const spec =
-      typeof value === 'object'
+      value !== null && typeof value === 'object'
         ? (value as { url?: unknown; label?: unknown })
         : { url: value };
     const url = spec.url;
@@ -1480,6 +1492,13 @@ export class TemplateRenderer {
       throw new Error('LINK needs a url, e.g. {{LINK ({ url, label })}}');
     }
     const internal = typeof url === 'number';
+    if (internal && !(Number.isInteger(url) && url >= 1)) {
+      throw new Error(
+        `LINK to slide ${url}: a slide number is a whole number from 1`,
+      );
+    }
+    if (!internal)
+      assertLinkScheme(String(url), this.options.allowedLinkSchemes);
     const target = internal ? `../slides/slide${url}.xml` : String(url);
     const label = this.format(spec.label ?? url);
     return { link: { target, internal }, label };
@@ -1505,7 +1524,7 @@ export class TemplateRenderer {
       'Type',
       link.internal ? REL_TYPE_SLIDE : REL_TYPE_HYPERLINK,
     );
-    rel.setAttribute('Target', link.target);
+    rel.setAttribute('Target', XmlHelper.sanitizeAttr(link.target));
     if (!link.internal) rel.setAttribute('TargetMode', 'External');
     root.appendChild(rel);
 

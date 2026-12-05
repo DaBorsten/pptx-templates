@@ -1,5 +1,5 @@
 /**
- * Small, side-effect free expression language for template tags
+ * Small expression language for template tags
  * (`{{IF user.age >= 18}}`, `{{price.toFixed(2)}}`,
  * `{{FOR p IN projects.filter(p => p.active)}}`, …).
  *
@@ -9,7 +9,8 @@
  * calls of functions reachable from the data, arrow functions
  * (`x => x.name`, `(a, b) => a - b`), unary `! - +`, `* / %`, `+ -`,
  * comparisons, `== != === !==`, `&& || ??` and the ternary `? :`.
- * Prototype-reaching keys are rejected.
+ * Prototype-reaching keys are rejected. Methods of the data still run, so
+ * `items.pop()` changes the caller's array (see docs/template-logic.md).
  */
 
 export type TemplateScope = {
@@ -137,6 +138,48 @@ const REGEX_FROM_STRING: unknown[] = [
 /** Longest string `repeat`, `padStart` and `padEnd` may build. */
 const MAX_STRING_LENGTH = 1_000_000;
 
+/** Checked by checkCall; wrapped when read as a value (a native callback). */
+const GUARDED_CALLS: unknown[] = [
+  ...REGEX_FROM_STRING,
+  RegExp.prototype.compile,
+  String.prototype.repeat,
+  String.prototype.padStart,
+  String.prototype.padEnd,
+];
+
+/**
+ * Reach prototypes and property descriptors past the key checks
+ * (`getOwnPropertyDescriptor(proto, 'constructor')`); never callable.
+ */
+const REFLECTION: unknown[] = [
+  Object.getPrototypeOf,
+  Object.setPrototypeOf,
+  Object.getOwnPropertyDescriptor,
+  Object.getOwnPropertyDescriptors,
+  Object.defineProperty,
+  Object.defineProperties,
+  ...Object.getOwnPropertyNames(Reflect)
+    .map((key) => (Reflect as unknown as Record<string, unknown>)[key])
+    .filter((value) => typeof value === 'function'),
+];
+
+/** Never a value inside an expression: read, returned or passed on. */
+const UNSAFE_VALUES = new Set<unknown>([
+  ...CODE_CONSTRUCTORS,
+  ...INDIRECT_CALLS,
+  ...REFLECTION,
+]);
+
+/** Nodes one evaluate() may visit, arrow bodies included. */
+const MAX_STEPS = 1_000_000;
+/** Characters and list items one evaluate() may produce in total. */
+const MAX_OUTPUT = 20_000_000;
+
+type Budget = { steps: number; output: number };
+// Only set during a synchronous evaluate() and restored after it, so
+// concurrent Automizer instances never see each other's budget.
+let budget: Budget | undefined;
+
 /** A name read by an expression, plus the static property path after it. */
 export type ExpressionReference = {
   name: string;
@@ -236,11 +279,17 @@ export class TemplateExpression {
     scope: TemplateScope,
     options: EvaluateOptions | boolean = {},
   ): unknown {
-    return this.evaluateNode(
-      this.ast,
-      scope,
-      typeof options === 'boolean' ? { strict: options } : options,
-    );
+    const outer = budget;
+    budget = { steps: MAX_STEPS, output: MAX_OUTPUT };
+    try {
+      return this.evaluateNode(
+        this.ast,
+        scope,
+        typeof options === 'boolean' ? { strict: options } : options,
+      );
+    } finally {
+      budget = outer;
+    }
   }
 
   /**
@@ -745,6 +794,9 @@ export class TemplateExpression {
     options: EvaluateOptions,
   ): unknown {
     const evaluate = (n: Node) => this.evaluateNode(n, scope, options);
+    if (budget && --budget.steps < 0) {
+      this.fail(`More than ${MAX_STEPS} evaluation steps`);
+    }
     switch (node.type) {
       case 'lit':
         return node.value;
@@ -760,7 +812,7 @@ export class TemplateExpression {
         if (node.optional && (object === null || object === undefined)) {
           return undefined;
         }
-        return this.getMember(object, evaluate(node.property));
+        return this.getMember(object, evaluate(node.property), options);
       }
       case 'call': {
         let thisArg: unknown;
@@ -773,14 +825,14 @@ export class TemplateExpression {
           ) {
             return undefined;
           }
-          fn = this.getMember(thisArg, evaluate(node.callee.property));
+          fn = this.getMember(thisArg, evaluate(node.callee.property), options);
         } else {
           fn = evaluate(node.callee);
         }
         if (typeof fn !== 'function') this.fail('Not a function');
         const args = node.args.map(evaluate);
         this.checkCall(fn, thisArg, args, options);
-        return fn.apply(thisArg, args);
+        return this.checkResult(this.charge(fn.apply(thisArg, args)));
       }
       case 'unary': {
         const arg = evaluate(node.arg) as number;
@@ -790,7 +842,7 @@ export class TemplateExpression {
       case 'cond':
         return evaluate(node.test) ? evaluate(node.then) : evaluate(node.else);
       case 'binary':
-        return this.evaluateBinary(node, evaluate);
+        return this.charge(this.evaluateBinary(node, evaluate));
       case 'array':
         return node.items.map(evaluate);
       case 'object': {
@@ -805,10 +857,8 @@ export class TemplateExpression {
         return (...args: unknown[]) => {
           const vars: Record<string, unknown> = {};
           node.params.forEach((param, i) => (vars[param] = args[i]));
-          return this.evaluateNode(
-            node.body,
-            new ArrowScope(vars, scope),
-            options,
+          return this.charge(
+            this.evaluateNode(node.body, new ArrowScope(vars, scope), options),
           );
         };
     }
@@ -873,6 +923,13 @@ export class TemplateExpression {
     if (INDIRECT_CALLS.includes(fn)) {
       this.fail('call, apply and bind are not allowed');
     }
+    if (REFLECTION.includes(fn)) {
+      this.fail(
+        'Reflection (getPrototypeOf, property descriptors, Reflect) is not allowed',
+      );
+    }
+    // a native callee would call these itself (`list.map(F.call, F)`)
+    for (const arg of args) this.checkResult(arg);
     if (
       !options.allowStringPatterns &&
       REGEX_FROM_STRING.includes(fn) &&
@@ -902,6 +959,44 @@ export class TemplateExpression {
     }
   }
 
+  /**
+   * Counts strings and lists an expression produces against MAX_OUTPUT, so
+   * doubling (`a.concat(a)`, `s + s`) or a huge `map` stops before it
+   * exhausts memory. Lists count their length plus their strings' lengths.
+   */
+  private charge<T>(value: T): T {
+    if (!budget) return value;
+    let size = 0;
+    if (typeof value === 'string') {
+      size = value.length;
+    } else if (Array.isArray(value)) {
+      size = value.length;
+      for (const item of value) {
+        if (typeof item === 'string') size += item.length;
+      }
+    }
+    budget.output -= size;
+    if (budget.output < 0) {
+      this.fail(`More than ${MAX_OUTPUT} characters or list items produced`);
+    }
+    return value;
+  }
+
+  /**
+   * Rejects a forbidden native reached without a member read, e.g. found in
+   * a list (`Object.values(…).find(…)`). Raw match/repeat/… count too: read
+   * as a member they would have been wrapped.
+   */
+  private checkResult<T>(value: T): T {
+    const unsafe = (item: unknown) =>
+      typeof item === 'function' &&
+      (UNSAFE_VALUES.has(item) || GUARDED_CALLS.includes(item));
+    if (unsafe(value) || (Array.isArray(value) && value.some(unsafe))) {
+      this.fail('A built-in function that is not allowed as a value');
+    }
+    return value;
+  }
+
   private checkKey(property: unknown): string {
     const key = String(property);
     if (isForbiddenKey(key)) {
@@ -910,7 +1005,11 @@ export class TemplateExpression {
     return key;
   }
 
-  private getMember(object: unknown, property: unknown): unknown {
+  private getMember(
+    object: unknown,
+    property: unknown,
+    options: EvaluateOptions,
+  ): unknown {
     const key = this.checkKey(property);
     if (object === null || object === undefined) return undefined;
     const value = (object as Record<string, unknown>)[key];
@@ -921,6 +1020,22 @@ export class TemplateExpression {
     }
     if (CODE_CONSTRUCTORS.includes(value)) {
       this.fail('Calling the Function constructor is not allowed');
+    }
+    if (REFLECTION.includes(value)) {
+      this.fail(
+        'Reflection (getPrototypeOf, property descriptors, Reflect) is not allowed',
+      );
+    }
+    // Passed to a native callback (`list.map(''.match, text)`), these would
+    // run without checkCall; the wrapper checks every call.
+    if (GUARDED_CALLS.includes(value)) {
+      const fn = value as (...args: unknown[]) => unknown;
+      // eslint-disable-next-line @typescript-eslint/no-this-alias
+      const self = this;
+      return function (this: unknown, ...args: unknown[]) {
+        self.checkCall(fn, this, args, options);
+        return self.checkResult(self.charge(fn.apply(this, args)));
+      };
     }
     return value;
   }

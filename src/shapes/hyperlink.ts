@@ -236,33 +236,4 @@ export class Hyperlink extends Shape implements IShapeAction {
     await this.prepare(targetTemplate, targetSlideNumber);
     await this.editTargetHyperlinkRel();
   }
-
-  static async addHyperlinkToShape(
-    archive: IArchive,
-    slidePath: string,
-    slideRelsPath: string,
-    shapeId: string,
-    hyperlinkTarget: string | number,
-  ): Promise<string> {
-    const slideXml = await XmlHelper.getXmlFromArchive(archive, slidePath);
-    const shape = XmlHelper.isElementCreationId(shapeId)
-      ? XmlHelper.findByCreationId(slideXml, shapeId)
-      : XmlHelper.findByName(slideXml, shapeId);
-
-    if (!shape) {
-      throw new Error(`Shape with ID/name "${shapeId}" not found`);
-    }
-
-    const relXml = await XmlHelper.getXmlFromArchive(archive, slideRelsPath);
-
-    ModifyHyperlinkHelper.addHyperlink(
-      hyperlinkTarget,
-      typeof hyperlinkTarget === 'number',
-    )(shape, relXml.firstChild as XmlElement);
-
-    XmlHelper.writeXmlToArchive(archive, slideRelsPath, relXml);
-    XmlHelper.writeXmlToArchive(archive, slidePath, slideXml);
-
-    return await XmlRelationshipHelper.getNextRelId(archive, slideRelsPath);
-  }
 }

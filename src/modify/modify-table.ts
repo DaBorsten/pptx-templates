@@ -49,10 +49,7 @@ export class ModifyTable {
   }
 
   setRows() {
-    const alreadyExpanded = this.params?.expand?.find(
-      (expand) => expand.mode === 'column',
-    );
-
+    const templateRows = this.xml.getElementsByTagName('a:tr').length;
     this.data.body.forEach((row: TableRow, r: number) => {
       row.values.forEach((cell, c: number) => {
         const rowStyles = row.styles && row.styles[c] ? row.styles[c] : {};
@@ -65,22 +62,17 @@ export class ModifyTable {
             modify: ModifyXmlHelper.attribute('val', r),
           },
         });
-        if (this.params?.expand && !alreadyExpanded) {
-          this.expandOtherMergedCellsInColumn(c, r);
-        }
       });
     });
-  }
 
-  expandOtherMergedCellsInColumn(c: number, r: number) {
-    const rows = this.xml.getElementsByTagName('a:tr');
-    for (let rs = 0; rs < rows.length; rs++) {
-      // Skip current row
-      if (r !== rs) {
-        const row = rows.item(r);
-        const columns = row.getElementsByTagName('a:tc');
-        const sourceCell = columns.item(c);
-        this.expandGridSpan(sourceCell);
+    // rows beyond the template are clones of its first row; its merges
+    // (a merged header) would hide the new rows' values
+    const rows = Array.from(this.xml.getElementsByTagName('a:tr'));
+    for (const row of rows.slice(templateRows)) {
+      for (const cell of Array.from(row.getElementsByTagName('a:tc'))) {
+        for (const merge of ['gridSpan', 'hMerge', 'rowSpan', 'vMerge']) {
+          cell.removeAttribute(merge);
+        }
       }
     }
   }
