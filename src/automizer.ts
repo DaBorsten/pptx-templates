@@ -20,6 +20,7 @@ import {
 import { ModifyXmlCallback, TemplateInfo } from './types/xml-types';
 import { GeneralHelper } from './helper/general-helper';
 import { ConsoleLogger, ILogger, runWithLogger } from './helper/logger';
+import { runWithLinkSchemes } from './extensions/link-scheme';
 import { Master } from './classes/master';
 import { Layout } from './classes/layout';
 import { SlideMasterRemover } from './classes/slide-master-remover';
@@ -27,6 +28,7 @@ import { ROOT_TEMPLATE_ALIAS } from './constants/constants';
 import { ILayout } from './interfaces/ilayout';
 import path from 'path';
 import * as fs from 'fs';
+import { randomUUID } from 'crypto';
 import { XmlHelper } from './helper/xml-helper';
 import ModifyPresentationHelper from './helper/modify-presentation-helper';
 import { ContentTracker } from './helper/content-tracker';
@@ -135,8 +137,12 @@ export default class Automizer implements IPresentationProps {
     this.archiveParams = <ArchiveParams>{
       mode: params?.archiveType?.mode || 'jszip',
       baseDir: params?.archiveType?.baseDir || __dirname + '/../cache',
-      workDir: params?.archiveType?.workDir || 'tmp',
-      cleanupWorkDir: params?.archiveType?.cleanupWorkDir,
+      // one work dir per instance: parallel fs-mode instances wiped and
+      // mixed a shared 'tmp'; a generated dir is removed after output
+      workDir: params?.archiveType?.workDir || 'tmp-' + randomUUID(),
+      cleanupWorkDir:
+        params?.archiveType?.cleanupWorkDir ??
+        (params?.archiveType?.workDir ? undefined : true),
       decodeText: params?.archiveType?.decodeText,
     };
 
@@ -364,7 +370,7 @@ export default class Automizer implements IPresentationProps {
    * @returns Promise<TemplateInfo[]>
    */
   public async setCreationIds(): Promise<TemplateInfo[]> {
-    return runWithLogger(this.logger, async () => {
+    return this.withContext(async () => {
       const templateCreationId = [];
       for (const template of this.templates) {
         const creationIds =
@@ -606,7 +612,7 @@ export default class Automizer implements IPresentationProps {
    * @returns summary object.
    */
   public async write(location: string): Promise<AutomizerSummary> {
-    return runWithLogger(this.logger, async () => {
+    return this.withContext(async () => {
       await this.finalizePresentation();
 
       await this.rootTemplate.archive.output(
@@ -638,7 +644,7 @@ export default class Automizer implements IPresentationProps {
   public async stream(
     generatorOptions?: JSZip.JSZipGeneratorOptions<'nodebuffer'>,
   ): Promise<NodeJS.ReadableStream> {
-    return runWithLogger(this.logger, async () => {
+    return this.withContext(async () => {
       await this.finalizePresentation();
 
       if (!this.rootTemplate.archive.stream) {
@@ -656,7 +662,7 @@ export default class Automizer implements IPresentationProps {
    * @returns Promise<NodeJS.ReadableStream>
    */
   public async getJSZip(): Promise<JSZip> {
-    return runWithLogger(this.logger, async () => {
+    return this.withContext(async () => {
       await this.finalizePresentation();
 
       if (!this.rootTemplate.archive.getFinalArchive) {
@@ -669,8 +675,30 @@ export default class Automizer implements IPresentationProps {
     });
   }
 
+  private finalized: Promise<void>;
+
+  /**
+   * Runs once: a second write()/stream()/getJSZip() outputs the same
+   * presentation instead of appending the queued slides again.
+   */
   async finalizePresentation() {
-    return runWithLogger(this.logger, async () => {
+    // a failed run is not kept: the next call tries again, as before
+    this.finalized ??= this.runFinalize().catch((error) => {
+      this.finalized = undefined;
+      throw error;
+    });
+    return this.finalized;
+  }
+
+  // logger and link-scheme opt-in for everything run inside `fn`
+  private withContext<T>(fn: () => T): T {
+    return runWithLogger(this.logger, () =>
+      runWithLinkSchemes(this.params.allowedLinkSchemes, fn),
+    );
+  }
+
+  private async runFinalize(): Promise<void> {
+    return this.withContext(async () => {
       await this.writeMasterSlides();
       await this.writeSlides();
       await this.removeSlideMasters();
@@ -740,6 +768,13 @@ export default class Automizer implements IPresentationProps {
       }
 
       archiveFilename = slugify(archiveFilename);
+
+      // a silent overwrite would swap the picture on other slides
+      if (this.rootTemplate.archive.fileExists(mediaDir + archiveFilename)) {
+        throw new AutomizerError(
+          `Can't load media: ${mediaDir}${archiveFilename} already exists in the output; pass a prefix to loadMedia()/loadMediaBuffer().`,
+        );
+      }
 
       await this.rootTemplate.archive.write(mediaDir + archiveFilename, data);
       await XmlHelper.appendImageExtensionToContentType(

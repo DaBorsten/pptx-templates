@@ -162,10 +162,10 @@ export class HtmlToMultiTextHelper {
   /**
    * Converts an HTML string to a MultiTextParagraph array.
    *
-   * The input contract is XHTML-ish markup as produced by WYSIWYG editors
-   * (CKEditor/TinyMCE): tags closed, attributes quoted. `@xmldom/xmldom` is an
-   * XML parser - real-world tag soup (unclosed `<br>`, bare `&nbsp;`) does not
-   * parse. Common editor quirks that *are* handled: sibling-nested lists
+   * The input contract is markup as produced by WYSIWYG editors
+   * (CKEditor/TinyMCE). `@xmldom/xmldom` parses it in HTML mode: void tags
+   * (`<br>`) and HTML entities (`&nbsp;`) work, but every other tag must be
+   * closed (`<p>a<p>b` throws). Common editor quirks that *are* handled: sibling-nested lists
    * (`<ul><li/><ul>…</ul></ul>`), block-inside-block, and inline styles on any
    * element.
    *
@@ -188,7 +188,15 @@ export class HtmlToMultiTextHelper {
 
     const rootBlock: BlockContext = { listTypes: [], blockStyle: {} };
 
-    this.walkChildren(body as unknown as Element, rootBlock, {});
+    try {
+      this.walkChildren(body as unknown as Element, rootBlock, {});
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      throw new Error(
+        'htmlToMultiText: the HTML is nested too deeply to convert',
+        { cause: error },
+      );
+    }
     this.flush();
     this.applyBlockMargins();
 

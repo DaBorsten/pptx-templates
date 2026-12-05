@@ -2045,7 +2045,7 @@ function addImageDefinition(target, opt) {
                 type: SLIDE_OBJECT_TYPES.hyperlink,
                 data: objHyperlink.slide ? 'slide' : 'dummy',
                 rId: imageRelId,
-                Target: objHyperlink.url || objHyperlink.slide.toString(),
+                Target: encodeXmlEntities(objHyperlink.url) || objHyperlink.slide.toString(), // pptx-templates patch: escape like text links
             });
             objHyperlink._rId = imageRelId;
             newObject.hyperlink = objHyperlink;
@@ -4891,7 +4891,22 @@ function encodeSlideMediaRels(layout) {
             // ────────────  NODE HTTP(S)  ────────────
             if (isNode && https && rel.path.startsWith('http')) {
                 return yield new Promise((resolve, reject) => {
-                    https.get(rel.path, res => {
+                    // pptx-templates patch: fail instead of crashing the process
+                    // (no request 'error' handler), hanging (no timeout) or
+                    // embedding an error page (no status check)
+                    const fail = () => {
+                        rel.data = IMG_BROKEN;
+                        candidateRels
+                            .filter(dupe => dupe.isDuplicate && dupe.path === rel.path)
+                            .forEach(dupe => (dupe.data = rel.data));
+                        reject(new Error(`ERROR! Unable to load image (https.get): ${rel.path}`));
+                    };
+                    const req = https.get(rel.path, res => {
+                        if (res.statusCode !== 200) {
+                            res.resume();
+                            fail();
+                            return;
+                        }
                         let raw = '';
                         res.setEncoding('binary'); // IMPORTANT: Only binary encoding works
                         res.on('data', chunk => (raw += chunk));
@@ -4910,6 +4925,8 @@ function encodeSlideMediaRels(layout) {
                             reject(new Error(`ERROR! Unable to load image (https.get): ${rel.path}`));
                         });
                     });
+                    req.on('error', fail);
+                    req.setTimeout(30000, () => req.destroy(new Error('timeout')));
                 });
             }
             // ────────────  BROWSER  ────────────

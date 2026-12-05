@@ -128,8 +128,12 @@ export const supportsColor = (
  * the marker line under a tag still fits (a tab would shift it, too).
  */
 export const printable = (text: string): string =>
-  // eslint-disable-next-line no-control-regex -- stripping control chars is the point here
-  text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+  // C0/C1 controls, plus zero-width and bidi controls that reorder a line
+  text.replace(
+    // eslint-disable-next-line no-control-regex -- stripping control chars is the point here
+    /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g,
+    ' ',
+  );
 
 export const formatIssues = (
   file: string,
@@ -185,14 +189,23 @@ const parseArgs = (args: string[], lintOnly: boolean): ParsedArgs => {
     watch: false,
     help: false,
   };
+  let endOfOptions = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (arg === '--' && !endOfOptions) {
+      endOfOptions = true;
+      continue;
+    }
     const value = () => {
       const next = args[++i];
-      if (next === undefined) throw new Error(`${arg} needs a value`);
+      // `--data --watch` must not take --watch as the file name
+      if (next === undefined || (next.startsWith('-') && next !== '-')) {
+        throw new Error(`${arg} needs a value`);
+      }
       return next;
     };
-    switch (arg) {
+    // after `--` everything is a file name
+    switch (endOfOptions ? undefined : arg) {
       case '-h':
       case '--help':
         parsed.help = true;
@@ -239,7 +252,9 @@ const parseArgs = (args: string[], lintOnly: boolean): ParsedArgs => {
         break;
       }
       default:
-        if (arg.startsWith('-')) throw new Error(`Unknown option ${arg}`);
+        if (!endOfOptions && arg.startsWith('-')) {
+          throw new Error(`Unknown option ${arg}`);
+        }
         parsed.files.push(arg);
     }
   }
@@ -386,13 +401,16 @@ const lintFiles: RunFiles = async (jobs, parsed, color) => {
   let errors = 0;
   let warnings = 0;
   let stdout = '';
+  let stderr = '';
   const report: Record<string, TemplateLintIssue[]> = {};
   for (const { file, options } of jobs) {
     let issues: TemplateLintIssue[];
     try {
       ({ issues } = await lintTemplate(file, options));
     } catch (error) {
-      return unreadableRun(file, error, stdout);
+      // report it and lint the other decks; the run still exits with 2
+      stderr += unreadableRun(file, error).stderr;
+      continue;
     }
     report[file] = issues;
     errors += issues.filter((i) => i.severity === 'error').length;
@@ -417,10 +435,10 @@ const lintFiles: RunFiles = async (jobs, parsed, color) => {
   const tooManyWarnings =
     parsed.maxWarnings !== undefined && warnings > parsed.maxWarnings;
   return {
-    code: errors || tooManyWarnings ? 1 : 0,
+    code: stderr ? 2 : errors || tooManyWarnings ? 1 : 0,
     stdout,
-    stderr: '',
-    unreadable: false,
+    stderr,
+    unreadable: stderr !== '',
   };
 };
 

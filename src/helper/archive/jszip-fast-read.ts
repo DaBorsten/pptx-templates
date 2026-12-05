@@ -39,6 +39,14 @@ const DEFLATE = '\x08\x00';
 /** Uncompressed size up to which a part is inflated synchronously. */
 export const SYNC_INFLATE_MAX = 1024 * 1024;
 
+/**
+ * Largest part a template may hold, by the size its zip header gives;
+ * checked before anything is inflated. A zip bomb with an honest header
+ * would otherwise fill the memory.
+ * shortcut: fixed, not an option; make it one when a real deck needs more.
+ */
+export const MAX_PART_SIZE = 1024 ** 3;
+
 /** A loaded, unchanged part as the zip holds it. */
 type Raw = {
   name: string;
@@ -49,12 +57,20 @@ type Raw = {
   size: number;
 };
 
+/** Undefined for a part JSZip must read; throws above MAX_PART_SIZE. */
 const loadedRaw = (file: JSZip.JSZipObject): Raw | undefined => {
   // internal, but what JSZip itself reads the part from
   const data = (file as unknown as { _data: unknown })._data as Loaded;
   const content = data?.compressedContent;
   const magic = data?.compression?.magic;
   const size = data?.uncompressedSize;
+  // JSZip reads the header size as signed: 2 GiB and more come out negative
+  if (Number.isInteger(size) && (size < 0 || size > MAX_PART_SIZE)) {
+    throw new Error(
+      `${file.name}: the zip header gives more than the ` +
+        `${MAX_PART_SIZE} bytes a part may have (zip bomb?)`,
+    );
+  }
   if (
     !(content instanceof Uint8Array) ||
     content.length !== data.compressedSize ||

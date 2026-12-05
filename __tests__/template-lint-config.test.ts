@@ -63,6 +63,26 @@ const writeConfig = (file: string, config: unknown) =>
   fs.writeFileSync(file, JSON.stringify(config));
 
 describe('resolveConfig', () => {
+  test('placeholders named like Object members are plain names', async () => {
+    const { dir, configFile } = await makeProject();
+    writeConfig(configFile, {
+      templates: [
+        {
+          files: '{constructor}/cover_{toString}.pptx',
+          data: 'data/cover_{toString}.json',
+        },
+      ],
+    });
+    const { jobs } = resolveConfig(readConfig(configFile), configFile);
+    const rel = (p: string) => path.relative(dir, p).split(path.sep).join('/');
+    expect(jobs.map((j) => rel(j.dataFile)).sort()).toEqual([
+      'data/cover_de.json',
+      'data/cover_de.json',
+      'data/cover_en.json',
+      'data/cover_en.json',
+    ]);
+  });
+
   test('pairs each deck with the data of its kind and language', async () => {
     const { dir, configFile } = await makeProject();
     const { jobs, unmatched } = resolveConfig(readConfig(configFile), configFile);
@@ -260,5 +280,51 @@ describe('lint --config --watch', () => {
 
     controller.abort();
     expect(await done).toBe(0);
+  });
+});
+
+describe('lint --config --watch with a folder that does not exist yet', () => {
+  test('waits for the folder instead of failing', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pptx-config-missing-'));
+    const clean = await deck([shape('T', [['{{name}}']])]);
+    fs.mkdirSync(path.join(dir, 'decks'));
+    fs.writeFileSync(path.join(dir, 'decks', 'a.pptx'), clean);
+    const configFile = path.join(dir, 'pptx-templates.json');
+    fs.writeFileSync(
+      configFile,
+      JSON.stringify({
+        templates: [{ files: 'decks/*.pptx' }, { files: 'later/deep/*.pptx' }],
+      }),
+    );
+    const controller = new AbortController();
+    let stdout = '';
+    let stderr = '';
+    const done = runCli(['lint', '-c', configFile, '--watch'], {
+      stdout: (t) => (stdout += t),
+      stderr: (t) => (stderr += t),
+      signal: controller.signal,
+      watchTiming: { debounceMs: 50 },
+    });
+    const waitFor = async (text: string) => {
+      const deadline = Date.now() + 8000;
+      while (!stdout.includes(text)) {
+        if (Date.now() > deadline) {
+          throw new Error(`Timed out waiting for "${text}":\n${stdout}\n${stderr}`);
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+    try {
+      await waitFor('Watching ');
+      fs.mkdirSync(path.join(dir, 'later', 'deep'), { recursive: true });
+      await new Promise((r) => setTimeout(r, 200));
+      fs.writeFileSync(path.join(dir, 'later', 'deep', 'b.pptx'), clean);
+      await waitFor('No problems found in 2 file(s)');
+      expect(stderr).not.toMatch(/Cannot watch|Watching failed/);
+    } finally {
+      controller.abort();
+      expect(await done).toBe(0);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

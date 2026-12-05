@@ -234,9 +234,14 @@ export class XmlRelationshipHelper {
     const filename = last(file.split('/'));
     const relType = last(type.split('/'));
     const filenameExt = last(filename.split('.'));
-    const filenameMatch = filename
-      .replace('.' + filenameExt, '')
-      .match(/^(.+?)(\d*)$/);
+    // what /^(.+?)(\d*)$/ matched, without its quadratic backtracking on a
+    // long digit run (an external target with 80,000 digits took seconds)
+    const stem = filename.replace('.' + filenameExt, '');
+    let cut = stem.length;
+    while (cut > 1 && /\d/.test(stem[cut - 1])) cut--;
+    const filenameMatch = stem
+      ? [stem, stem.slice(0, cut), stem.slice(cut)]
+      : null;
 
     const number =
       filenameMatch && filenameMatch[2] ? Number(filenameMatch[2]) : 0;
@@ -398,7 +403,12 @@ export class XmlRelationshipHelper {
       archive,
       path,
       (element: XmlElement, rels: Target[]) => {
-        if (element.getAttribute('Type') === type) {
+        // a linked file (TargetMode="External") is no part to copy; the rel
+        // itself is copied with the rels file
+        if (
+          element.getAttribute('Type') === type &&
+          element.getAttribute('TargetMode') !== 'External'
+        ) {
           rels.push(XmlRelationshipHelper.parseRelationTarget(element));
         }
       },

@@ -110,11 +110,14 @@ const usageFiles = async (
     color ? fn(text) : text;
   const files: Record<string, TemplateDataUsage> = {};
   let stdout = '';
+  let stderr = '';
   for (const job of jobs) {
     try {
       files[job.file] = await collectDataUsage([job.file], job.options);
     } catch (error) {
-      return unreadableRun(job.file, error, stdout);
+      // report it and go on with the other decks; the run exits with 2
+      stderr += unreadableRun(job.file, error).stderr;
+      continue;
     }
     if (!parsed.json) {
       stdout +=
@@ -125,7 +128,9 @@ const usageFiles = async (
 
   // Decks with the same data and schema: what none of them reads
   const byData = new Map<string, Job[]>();
-  for (const job of jobs.filter(hasData)) {
+  for (const job of jobs.filter(
+    (j) => hasData(j) && Object.hasOwn(files, j.file),
+  )) {
     const key = JSON.stringify([job.dataFile, job.schemaFile]);
     if (!byData.has(key)) byData.set(key, []);
     byData.get(key).push(job);
@@ -157,7 +162,7 @@ const usageFiles = async (
       // Name the data only where decks use different data
       const source =
         byData.size > 1
-          ? ` using ${[group.data, group.schema].filter(Boolean).join(' + ')}`
+          ? ` using ${printable([group.data, group.schema].filter(Boolean).join(' + '))}`
           : '';
       const n = group.files.length;
       stdout +=
@@ -173,7 +178,7 @@ const usageFiles = async (
           : `Every field is used in at least one of the ${n} file(s)${source}\n`);
     }
   }
-  return { code: 0, stdout, stderr: '', unreadable: false };
+  return { code: stderr ? 2 : 0, stdout, stderr, unreadable: stderr !== '' };
 };
 
 /** `pptx-templates usage …`; resolves to the exit code. */

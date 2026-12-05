@@ -440,6 +440,11 @@ export class XmlHelper {
         .replace(/\u000B/g, '\n')
         // eslint-disable-next-line no-control-regex -- stripping control chars is the point here
         .replace(/[\u0000-\u0008\u000C\u000E-\u001F]/g, '')
+        // not XML characters either: U+FFFE, U+FFFF and unpaired surrogates
+        .replace(
+          /[\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+          '',
+        )
     );
   }
 

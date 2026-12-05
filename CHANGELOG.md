@@ -6,7 +6,130 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking:** new external hyperlinks only accept `http`, `https`,
+  `mailto` and `tel`. `javascript:`, `file:`, UNC paths, relative paths and
+  app protocols (`ms-msdt:`, `search-ms:`, …) make `write()` fail; a click on
+  them could start a program or leak Windows credentials. Allow more with
+  `allowedLinkSchemes: ['file']` on `Automizer` or in the render options.
+  Covers `addHyperlink`, `setHyperlinkTarget`, MultiText/HTML links and
+  `{{LINK}}`; links already in a template are copied unchecked.
+- fs mode (`archiveType.mode: 'fs'`): a template whose relationships point
+  outside the package (`Target="../media/../../../../secret"`) could read any
+  file into the output deck or write a file outside the work dir. Such part
+  paths are now refused with an `ArchiveError`.
+- Template expressions: `match`, `search`, `matchAll`, `repeat`, `padStart`
+  and `padEnd` passed as a callback (`list.map(''.match, text)`) skipped the
+  RegExp and string size checks. They are checked now. One evaluation may
+  take at most 1,000,000 steps and produce at most 20,000,000 characters or
+  list items, and one renderer runs at most 200,000 `FOR` iterations, so a
+  template cannot block the process or exhaust its memory.
+- Template tags: an unclosed `{{` no longer makes tag matching quadratic
+  (80 KB of text took several seconds). A tag can no longer contain the
+  opening tag.
+- `slide.generate()`: an unreachable image URL rejects `write()` instead of
+  crashing the Node process, and downloads time out after 30 s. Non-200
+  responses are an error instead of being embedded.
+- Template expressions with `Object` or `Reflect` in the data (or in
+  `additionalJsContext`, or from `--helpers`) could reach the `Function`
+  constructor through property descriptors and run any code.
+  `getPrototypeOf`, `setPrototypeOf`, `getOwnPropertyDescriptor(s)`,
+  `defineProperty`/`defineProperties` and every `Reflect` method are refused
+  now, and so is a forbidden built-in function (`Function`, `call`, an
+  unchecked `repeat`, …) returned by a call or passed as an argument.
+- Templates (jszip and fs mode): a part whose zip header gives more than
+  1 GiB uncompressed is refused before it is inflated; fs mode also stops
+  after 4 GiB in total. A zip bomb with an honest size header filled the
+  memory or the disk before.
+- A relationship target with a long run of digits no longer takes seconds
+  per `addSlide` (quadratic regex).
+- `pptx-templates init`: a `"data"` path in the config that leads out of the
+  config's folder (`../escaped/evil.json`) is refused instead of written.
+  Absolute `"data"` and `"schema"` paths are a config error.
+- `{{IMAGE 'path'}}` resolves symlinks before checking that the file is
+  inside `imageRoot`; a link in that folder can no longer point elsewhere.
+- Text and hyperlink targets drop U+FFFE, U+FFFF and unpaired surrogates,
+  and `{{LINK}}` targets, picture alt texts and hyperlink relationships drop
+  control characters, so the written XML stays well-formed.
+- The CLI replaces zero-width and bidi control characters in file names and
+  messages, so a file name cannot reorder its line in the output.
+
 ### Fixed
+
+- fs mode: templates with the same file name in different folders, or a
+  template edited on disk, are no longer served from a stale cache. Parallel
+  instances get their own work dir (`tmp-<uuid>`, removed after output
+  unless `cleanupWorkDir: false`) instead of sharing and wiping `tmp`.
+- A picture hyperlink from `slide.generate()` (`addImage({ hyperlink })`)
+  keeps its relationship; before, the slide had an `r:id` without a target.
+- `modify.setHyperlinkTarget(n, false)` targets `slide<n>.xml` instead of
+  `../slides/<n>`.
+- `ModifyCleanupHelper.removeBackground` no longer removes the outline color
+  of a shape without fill.
+- `pptx-templates lint --watch` with a config pattern whose folder does not
+  exist yet waits for the folder instead of exiting with "Cannot watch".
+- fs mode on Windows: parallel instances extracting the same template no
+  longer fail with `EPERM` on rename.
+- `modify.setText` on a shape whose first paragraph has no run sets the text
+  instead of leaving the shape empty.
+- `modify.replaceText`: `$&`, `$'` and `$$` in the replacement are inserted
+  as text.
+- Several `modifyElement` calls on one shape run their callbacks in the
+  order they were queued (was reversed), and a `removeElement` on the same
+  shape is no longer ignored.
+- Chart and cell ranges from the 27th column on get letters (`AA`, `AB`, …);
+  before, they were empty (`Sheet1!$$1:$$3`).
+- `setTable` with a row `expand` no longer widens merged cells; rows that
+  `setTable` adds no longer inherit the merges of the first row (a merged
+  header hid their values).
+- A slide with a linked picture (`TargetMode="External"`) no longer makes
+  `write()` fail with "Could not find file ppt/media/https://…".
+- A second `write()`, `stream()` or `getJSZip()` on one instance outputs the
+  same presentation instead of appending the slides again.
+- `flow()` with `defTabSz="0"` measures tabs with 72 pt instead of
+  producing `NaN`.
+- `{{LINK n}}` requires a whole slide number from 1; `2.5` gave
+  `slide2.5.xml`.
+- An empty opening or closing tag is refused.
+- A lint config placeholder named like an `Object` member (`{constructor}`)
+  no longer crashes `resolveConfig`.
+- An image imported into a root template that already has `media<n>` (the
+  output of an earlier run as root) gets a free name instead of replacing
+  that picture on the other slides.
+- `loadMedia()`/`loadMediaBuffer()` with the name of a picture already in
+  the output makes `write()` fail instead of silently replacing it; pass a
+  prefix.
+- A copied SmartArt keeps its pictures: the `_rels` of its data and drawing
+  parts and their images are copied. Its parts are found through the
+  shape's relationships, so they need not share a number, and the data part
+  points to the new drawing relationship.
+- `modify.setTableStyle` inserts `a:tableStyleId` before `a:extLst`, and
+  `modify.addHyperlink` puts `a:hlinkClick` in schema order in `a:rPr`;
+  PowerPoint offered to repair such files.
+- `modify.setCornerRadius` keeps the other adjust values of a rounded preset
+  (`adj2` of `round2DiagRect`).
+- `flow()` on Windows measures "Arial" with Arial, not Arial Narrow (whose
+  typographic family is also "Arial"); about a fifth too much text fit
+  into a box. Among faces of one family, the legacy name, normal width and
+  the closest weight win.
+- `flow()`: a broken font file no longer allocates gigabytes or throws a
+  bare `RangeError`; the error names the file. Cached faces no longer keep
+  the whole font file in memory.
+- fs mode: writing the output opens one part at a time instead of all at
+  once (`EMFILE` on large decks).
+- `pptx-templates lint`/`usage`: an unreadable deck is reported and the
+  other decks are still checked (also with `--json`); the exit code stays 2.
+- `pptx-templates render -o` with the template itself as output is refused;
+  the output is written to a temporary file and renamed.
+- CLI options that take a value no longer take the next option as it
+  (`--data --watch`), and `--` ends the options.
+- `htmlToMultiText` reports HTML nested too deeply with a clear error
+  instead of a `RangeError`.
+- New hyperlink relationships get `rId<n>-created` ids, like every other
+  relationship the library creates.
+- The source maps in the package contain the sources (`inlineSources`);
+  they pointed to a `src/` folder the package does not ship.
 
 - Adding a table column inside a horizontally merged cell (`setTable` with
   `expand` in column mode) now widens the merge when the column is added

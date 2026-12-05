@@ -10,6 +10,9 @@ import { FontRegistry } from '../src/extensions/text-flow/fonts';
 import { flowArguments } from '../src/extensions/text-flow';
 import { expectXml } from './helpers/expect-xml';
 import JSZip from 'jszip';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 // removeExistingSlides keeps the template's slide1.xml: the new slide is #2
 const SLIDE = 'ppt/slides/slide2.xml';
@@ -255,6 +258,115 @@ test('fonts: metric aliases and a warning for missing fonts', () => {
     expect.stringContaining('"No Such Font" not found'),
   );
   warn.mockRestore();
+});
+
+/** A minimal TrueType file: one glyph, the given names, weight and width. */
+const syntheticFont = (o: {
+  legacy: string;
+  typographic?: string;
+  weight?: number;
+  width?: number;
+  advance?: number;
+  hMetrics?: number;
+}): Buffer => {
+  const names: [number, string][] = [[1, o.legacy]];
+  if (o.typographic) names.push([16, o.typographic]);
+  const strings = names.map(([, n]) => Buffer.from(n, 'latin1'));
+  const name = Buffer.alloc(6 + names.length * 12);
+  name.writeUInt16BE(names.length, 2);
+  name.writeUInt16BE(name.length, 4);
+  let at = 0;
+  names.forEach(([id], i) => {
+    const r = 6 + i * 12;
+    name.writeUInt16BE(1, r); // Macintosh, latin1
+    name.writeUInt16BE(id, r + 6);
+    name.writeUInt16BE(strings[i].length, r + 8);
+    name.writeUInt16BE(at, r + 10);
+    at += strings[i].length;
+  });
+  const os2 = Buffer.alloc(78);
+  os2.writeUInt16BE(o.weight ?? 400, 4);
+  os2.writeUInt16BE(o.width ?? 5, 6);
+  os2.writeUInt16BE(0x40, 62); // regular
+  const head = Buffer.alloc(54);
+  head.writeUInt16BE(1000, 18);
+  const hhea = Buffer.alloc(36);
+  hhea.writeUInt16BE(o.hMetrics ?? 1, 34);
+  const maxp = Buffer.alloc(6);
+  maxp.writeUInt16BE(1, 4);
+  const hmtx = Buffer.alloc(4);
+  hmtx.writeUInt16BE(o.advance ?? 500, 0);
+  const tables: [string, Buffer][] = [
+    ['OS/2', os2],
+    ['cmap', Buffer.alloc(4)],
+    ['head', head],
+    ['hhea', hhea],
+    ['hmtx', hmtx],
+    ['maxp', maxp],
+    ['name', Buffer.concat([name, ...strings])],
+  ];
+  const dir = Buffer.alloc(12 + tables.length * 16);
+  dir.writeUInt32BE(0x00010000, 0);
+  dir.writeUInt16BE(tables.length, 4);
+  let offset = dir.length;
+  tables.forEach(([t, data], i) => {
+    dir.write(t, 12 + i * 16, 'latin1');
+    dir.writeUInt32BE(offset, 12 + i * 16 + 8);
+    dir.writeUInt32BE(data.length, 12 + i * 16 + 12);
+    offset += data.length;
+  });
+  return Buffer.concat([dir, ...tables.map(([, d]) => d)]);
+};
+
+test('fonts: "Arial" is not measured with Arial Narrow', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pptx-fonts-'));
+  try {
+    // sorted first, as ARIALN.TTF before ARIAL.TTF would not be
+    fs.writeFileSync(
+      path.join(dir, 'a-narrow.ttf'),
+      syntheticFont({ legacy: 'Arial Narrow', typographic: 'Arial', width: 3 }),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'b-black.ttf'),
+      syntheticFont({ legacy: 'Arial Black', typographic: 'Arial', weight: 900 }),
+    );
+    fs.writeFileSync(path.join(dir, 'c-arial.ttf'), syntheticFont({ legacy: 'Arial' }));
+    const registry = new FontRegistry([dir], false);
+    expect(registry.face('Arial').info.file).toBe(path.join(dir, 'c-arial.ttf'));
+    expect(registry.face('Arial Narrow').info.file).toBe(
+      path.join(dir, 'a-narrow.ttf'),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fonts: a broken font file names the file instead of crashing', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pptx-fonts-'));
+  try {
+    // numberOfHMetrics = 0 read hmtx at offset -4
+    fs.writeFileSync(
+      path.join(dir, 'zero.ttf'),
+      syntheticFont({ legacy: 'Zero', hMetrics: 0, advance: 600 }),
+    );
+    // a table that claims 4 GB must not be allocated
+    const huge = syntheticFont({ legacy: 'Huge' });
+    huge.writeUInt32BE(0xfffffff0, 12 + 6 * 16 + 12); // length of 'name'
+    fs.writeFileSync(path.join(dir, 'huge.ttf'), huge);
+    // no hmtx table at all: FontFace.load throws
+    const broken = syntheticFont({ legacy: 'Broken' });
+    broken.write('xxxx', 12 + 4 * 16, 'latin1');
+    fs.writeFileSync(path.join(dir, 'broken.ttf'), broken);
+
+    const registry = new FontRegistry([dir], false);
+    expect(registry.face('Zero').advance(65)).toBeCloseTo(0.6);
+    expect(registry.face('Huge').info.families).toEqual(['huge']);
+    expect(() => registry.face('Broken')).toThrow(
+      `cannot read font ${path.join(dir, 'broken.ttf')}: font has no hmtx table`,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('flowArguments finds the list of each flow() call', () => {

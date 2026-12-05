@@ -7,6 +7,7 @@ import {
 } from '../interfaces/imulti-text';
 import ModifyTextHelper from './modify-text-helper';
 import { XmlHelper } from './xml-helper';
+import { assertLinkScheme } from '../extensions/link-scheme';
 import { XmlRelationshipHelper } from './xml-relationship-helper';
 import HyperlinkElement from './modify-hyperlink-element';
 
@@ -543,6 +544,7 @@ export class MultiTextHelper {
       };
     }
 
+    assertLinkScheme(target);
     return {
       Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
       Target: target.toString(),
@@ -573,12 +575,12 @@ export class MultiTextHelper {
     const relNodes = relation.getElementsByTagName('Relationship');
     const maxId = XmlRelationshipHelper.getMaxId(relNodes, 'Id', true);
 
-    const newRelId = `rId${maxId}`;
+    const newRelId = `rId${maxId}-created`;
 
     const newRel = relation.ownerDocument.createElement('Relationship');
     newRel.setAttribute('Id', newRelId);
     Object.entries(relData).forEach(([key, value]) => {
-      if (value) newRel.setAttribute(key, value);
+      if (value) newRel.setAttribute(key, XmlHelper.sanitizeAttr(value));
     });
 
     relNodes.item(0).parentNode.appendChild(newRel);

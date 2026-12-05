@@ -30,6 +30,13 @@ export type RenderTemplateOptions = {
    */
   allowStringPatterns?: boolean;
   /**
+   * Link schemes allowed on top of http, https, mailto and tel, for
+   * `{{LINK}}` and `<a href>` in `{{HTML}}`. `'file'` also allows targets
+   * without a scheme (relative paths, `C:\…`, `\\host\share`).
+   * Default: none
+   */
+  allowedLinkSchemes?: string[];
+  /**
    * Extra names (helpers, constants) for expressions, looked up after `data`,
    * so `data` can shadow them.
    */

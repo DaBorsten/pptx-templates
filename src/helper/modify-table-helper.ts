@@ -95,7 +95,18 @@ export default class ModifyTableHelper {
       const createTableStyleId = (tblPr: XmlElement) => {
         const tableStyleId =
           tblPr.ownerDocument.createElement('a:tableStyleId');
-        tblPr.appendChild(tableStyleId);
+        XmlHelper.insertInSchemaOrder(tblPr, tableStyleId, [
+          'a:noFill',
+          'a:solidFill',
+          'a:gradFill',
+          'a:blipFill',
+          'a:pattFill',
+          'a:grpFill',
+          'a:effectLst',
+          'a:effectDag',
+          'a:tableStyleId',
+          'a:extLst',
+        ]);
         return tableStyleId;
       };
       const updateTable = (tblPr: XmlElement) => {

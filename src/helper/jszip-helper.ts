@@ -1,8 +1,13 @@
 import { log } from './logger';
 import fs, { promises as fsp } from 'fs';
+import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import path from 'path';
 import JSZip from 'jszip';
+import { MAX_PART_SIZE, readFastAsync } from './archive/jszip-fast-read';
+
+/** Most bytes extractToFolder writes for one template. */
+const MAX_EXTRACTED_SIZE = 4 * MAX_PART_SIZE;
 
 // Thanks to https://github.com/DesignByOnyx
 // see https://github.com/Stuk/jszip/issues/386 for more info
@@ -43,7 +48,14 @@ const createZipFromFolder = async (dir: string): Promise<JSZip> => {
       .split(path.sep)
       .reduce((zf, dirName) => zf.folder(dirName), z);
 
-    zipFolder.file(path.basename(filePath), fs.createReadStream(filePath));
+    // opened when JSZip reads it; createReadStream opens at once (EMFILE)
+    const lazy = Readable.from(
+      (async function* () {
+        yield* fs.createReadStream(filePath);
+      })(),
+      { objectMode: false },
+    );
+    zipFolder.file(path.basename(filePath), lazy);
     return z;
   }, new JSZip());
 };
@@ -77,6 +89,7 @@ export const extractToFolder = async (
 
   const zip = await new JSZip().loadAsync(await fsp.readFile(srcFile));
 
+  let extracted = 0;
   for (const entry of Object.values(zip.files)) {
     if (
       path.isAbsolute(entry.name) ||
@@ -104,7 +117,17 @@ export const extractToFolder = async (
     } else {
       // some zips omit directory entries, so ensure the parent dir exists
       await fsp.mkdir(path.dirname(dest), { recursive: true });
-      await fsp.writeFile(dest, await entry.async('nodebuffer'));
+      // readFastAsync refuses a part above MAX_PART_SIZE before inflating it
+      const data =
+        ((await readFastAsync(entry, 'nodebuffer', false)) as Buffer) ??
+        (await entry.async('nodebuffer'));
+      extracted += data.length;
+      if (extracted > MAX_EXTRACTED_SIZE) {
+        throw new Error(
+          `${srcFile}: more than ${MAX_EXTRACTED_SIZE} bytes uncompressed (zip bomb?)`,
+        );
+      }
+      await fsp.writeFile(dest, data);
     }
   }
 };

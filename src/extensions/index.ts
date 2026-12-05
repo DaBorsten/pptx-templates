@@ -23,6 +23,7 @@ export { FlowCache, FlowShown } from './text-flow';
 export { isSlideHidden } from './hide-slide';
 export type { IsSlideHiddenOptions } from './hide-slide';
 export { ShapePresets } from './shape-geometry';
+export { DEFAULT_LINK_SCHEMES } from './link-scheme';
 // `export type`: Bun transpiles file by file and can't tell types from
 // values in a mixed re-export; it would look for these at runtime.
 export type {

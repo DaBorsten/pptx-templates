@@ -1,7 +1,10 @@
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import JSZip from 'jszip';
 import ArchiveJszip from '../src/helper/archive/archive-jszip';
 import { readFast, readFastAsync } from '../src/helper/archive/jszip-fast-read';
+import { extractToFolder } from '../src/helper/jszip-helper';
 
 /**
  * ArchiveJszip.read() reads loaded and written parts without JSZip's
@@ -125,5 +128,31 @@ test('a part larger than its zip header says is rejected, not inflated', async (
     await expect(archive.read('bomb.xml', 'string')).rejects.toThrow(
       /more than the 10 bytes the zip header gives/,
     );
+  }
+});
+
+test('a part whose header gives more than MAX_PART_SIZE is refused before inflating', async () => {
+  const content = await new JSZip()
+    .file('bomb.xml', 'a'.repeat(100))
+    .generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  // JSZip reads 2 ** 32 - 2 as -2
+  const forged = withFalseSize(content, 2 ** 30 + 1);
+  const tooLarge = /more than the 1073741824 bytes a part may have/;
+
+  for (const size of [2 ** 30 + 1, 2 ** 32 - 2]) {
+    const archive = new ArchiveJszip(withFalseSize(content, size), {
+      mode: 'jszip',
+    });
+    await expect(archive.read('bomb.xml', 'string')).rejects.toThrow(tooLarge);
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pptx-bomb-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'bomb.zip'), forged);
+    await expect(
+      extractToFolder(path.join(dir, 'bomb.zip'), path.join(dir, 'out')),
+    ).rejects.toThrow(tooLarge);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

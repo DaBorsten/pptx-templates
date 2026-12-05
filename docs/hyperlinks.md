@@ -23,6 +23,27 @@ slide.modifyElement('TextShape', (element: XmlElement, relation?: XmlElement) =>
 
 The `addHyperlink` function will automatically detect whether the target is an external URL or an internal slide number and set up the appropriate relationship type and attributes.
 
+## Allowed link schemes
+
+New external links may use `http`, `https`, `mailto` and `tel`. Any other
+target makes `write()` fail: `javascript:`, `file:`, UNC paths (`\\host\share`),
+relative paths and app protocols such as `ms-msdt:`. A click on such a link can
+start a program or send the user's Windows credentials to another host. Links
+already in a template are copied unchecked.
+
+Allow more schemes with `allowedLinkSchemes`. `'file'` also allows targets
+without a scheme:
+
+```ts
+const automizer = new Automizer({
+  templateDir: 'templates',
+  allowedLinkSchemes: ['file'],
+});
+```
+
+The check covers `addHyperlink`, `setHyperlinkTarget`, links in MultiText and
+HTML text, and `{{LINK}}`. Shapes from `slide.generate()` are not checked.
+
 ## Update or remove existing hyperlinks
 
 Use `modify.setHyperlinkTarget` to change the target of a hyperlink that already exists on a shape. The second argument controls whether the new target is external (default, `true`) or an internal slide link (`false`):
