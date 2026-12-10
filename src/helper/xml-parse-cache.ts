@@ -1,4 +1,3 @@
-import { createHash } from 'crypto';
 import { DOMParser } from '@xmldom/xmldom';
 import { XmlDocument } from '../types/xml-types';
 import { cloneDocument } from './xml-clone';
@@ -52,7 +51,7 @@ export class XmlParseCache {
   }
 
   private remember(xmlString: string, parsed: XmlDocument): void {
-    const checksum = createHash('sha1').update(xmlString).digest('base64');
+    const checksum = checksumOf(xmlString);
     if (!this.seenOnce.has(checksum)) {
       if (this.seenOnce.size < XmlParseCache.MAX_SEEN) {
         this.seenOnce.add(checksum);
@@ -68,3 +67,24 @@ export class XmlParseCache {
     this.chars += xmlString.length;
   }
 }
+
+/**
+ * A 64-bit hash of the text (cyrb53's mixing, two 32-bit halves) and its
+ * length. Not SHA-1: a collision only means a text seen once counts as
+ * seen twice, `copies` is keyed by the text itself. SHA-1 (JavaScript in
+ * the browser, a crypto call per text in Node) took a tenth of a render.
+ */
+const checksumOf = (text: string): string => {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(36)}.${(h1 >>> 0).toString(36)}.${text.length}`;
+};

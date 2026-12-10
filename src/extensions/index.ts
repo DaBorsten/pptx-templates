@@ -20,6 +20,7 @@ export * from './template-lint';
 export { renderDeck, countFlowPages } from './template-render';
 export type { RenderDeckOptions } from './template-render';
 export { FlowCache, FlowShown } from './text-flow';
+export type { FontSource } from './text-flow';
 export { isSlideHidden } from './hide-slide';
 export type { IsSlideHiddenOptions } from './hide-slide';
 export { ShapePresets } from './shape-geometry';

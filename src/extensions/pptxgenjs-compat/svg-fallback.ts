@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import * as path from 'path';
 import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';

@@ -48,6 +48,11 @@ jobs:
       - name: Test
         run: bun run test
 
+      # renderDeck in the browser: esbuild fails on every Node module that
+      # the `browser` field of package.json does not map
+      - name: Browser bundle check
+        run: bun run check:browser
+
   # Tier 2 (ROADMAP Phase 5): OOXML schema validation of every written
   # archive via the Open XML SDK, packaged in a Docker image so neither
   # contributors nor CI need a .NET toolchain. Fails only on error classes

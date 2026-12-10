@@ -129,7 +129,13 @@ const readExisting = (file: string): Record<string, unknown> | undefined => {
 export const writeFile = (file: string, text: string | Buffer): void => {
   const temp = `${file}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(temp, text);
+    // wx: never write through a file or symlink someone planted at this name
+    fs.writeFileSync(temp, text, { flag: 'wx', mode: 0o600 });
+    // keep the replaced file's mode; a new file gets the usual 0644
+    fs.chmodSync(
+      temp,
+      fs.existsSync(file) ? fs.statSync(file).mode & 0o777 : 0o644,
+    );
     fs.renameSync(temp, file);
   } catch (error) {
     fs.rmSync(temp, { force: true });

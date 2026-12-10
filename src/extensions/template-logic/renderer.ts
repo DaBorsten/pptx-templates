@@ -443,6 +443,7 @@ export class TemplateRenderer {
       },
       {
         fonts: this.options.fonts,
+        systemFonts: this.options.systemFonts,
         flowOverflow: this.options.flowOverflow,
         flowPage: this.options.flowPage,
         onFlowPages: this.options.onFlowPages,

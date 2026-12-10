@@ -1,5 +1,4 @@
-import fs from 'fs';
-import { promises as fsPromises } from 'fs';
+import * as fs from '../platform';
 import path from 'path';
 import { FileInfo, ArchiveParams, AutomizerFile } from '../types/types';
 import IArchive, {
@@ -163,8 +162,8 @@ export const makeDir = (dir: string) => {
 };
 
 export const copyDir = async (src: string, dest: string) => {
-  await fsPromises.mkdir(dest, { recursive: true });
-  const entries = await fsPromises.readdir(src, { withFileTypes: true });
+  await fs.mkdir(dest, { recursive: true });
+  const entries = await fs.readdir(src, { withFileTypes: true });
 
   for (const entry of entries) {
     const srcPath = path.join(src, entry.name);
@@ -173,7 +172,7 @@ export const copyDir = async (src: string, dest: string) => {
     if (entry.isDirectory()) {
       await copyDir(srcPath, destPath);
     } else {
-      await fsPromises.copyFile(srcPath, destPath);
+      await fs.copyFile(srcPath, destPath);
     }
   }
 };

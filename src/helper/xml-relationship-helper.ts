@@ -12,7 +12,6 @@ import { XmlHelper } from './xml-helper';
 import { last } from './general-helper';
 import { ElementSubtype } from '../enums/element-type';
 import { FileHelper } from './file-helper';
-import { randomBytes } from 'crypto';
 import { TargetByRelIdMap } from '../constants/constants';
 import { ElementNotFoundError } from '../errors';
 
@@ -182,7 +181,10 @@ export class XmlRelationshipHelper {
 
         if (assert) {
           const target = XmlRelationshipHelper.parseRelationTarget(xmlTarget);
-          const buf = randomBytes(5).toString('hex');
+          const buf = Array.from(
+            globalThis.crypto.getRandomValues(new Uint8Array(5)),
+            (byte) => byte.toString(16).padStart(2, '0'),
+          ).join('');
           const targetSuffix = '-' + buf + '.' + target.filenameExt;
           await FileHelper.zipCopy(
             sourceArchive,

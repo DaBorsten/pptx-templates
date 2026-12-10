@@ -49,6 +49,8 @@ PptxGenJS bridge (see below) when there is no reasonable template shape.
 
 <!-- include: docs/hide-slide.md -->
 
+<!-- include: docs/browser.md -->
+
 <!-- include: docs/shape-geometry.md -->
 
 <!-- include: docs/template-lint.md -->

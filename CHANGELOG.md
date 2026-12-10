@@ -6,6 +6,43 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-10
+
+### Added
+
+- `renderDeck` runs in the browser: bundled by esbuild, Vite, webpack or the
+  Angular application builder (`platform: 'browser'`), it takes the template
+  as bytes and returns the .pptx as bytes. The `browser` field of
+  package.json swaps the Node parts (`fs`, `zlib`, `crypto`, `path`,
+  `async_hooks`) for browser versions; no polyfill settings needed. File
+  paths (template, `imageRoot`, `fonts`) fail there with "file paths are
+  not supported in the browser, pass the bytes"; `slide.generate()`
+  (PptxGenJS) is left out. See docs/browser.md.
+- `fonts` takes fonts as bytes: `{ name: 'Carlito.ttf', data }` with a
+  `Uint8Array` or `ArrayBuffer`, alone or mixed with paths.
+- `systemFonts: false` measures `flow()` with the `fonts` only, without the
+  system font folders. Default: true in Node, false in the browser. With the
+  same font bytes on both sides, a browser preview breaks its lists where the
+  server's deck does.
+
+### Changed
+
+- `renderDeck` in the browser packs the .pptx with the native
+  `CompressionStream` instead of JSZip's JavaScript deflate: 2 to 4 times
+  faster for decks with media or several masters. Browsers without
+  `deflate-raw` support keep JSZip's packing.
+- The XML parse cache keys its texts with a fast 64-bit hash instead of
+  SHA-1: about 15 % faster renders in Node, more in the browser.
+- New dependencies `buffer` and `path-browserify` (for browser bundles; Node
+  uses its own modules).
+
+### Security
+
+- `pptx-templates init` creates its temporary file exclusively, so a file or
+  symlink planted at that name in a shared folder is never written through
+  (CodeQL `js/insecure-temporary-file`). The data file keeps its mode; a new
+  one gets 0644.
+
 ## [0.5.0] - 2026-12-05
 
 ### Security
@@ -628,7 +665,8 @@ for that history.
   into one `.png` part. The fallback now gets the same placeholder PNG that
   pptxgenjs 3.12 wrote.
 
-[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.3.9...v0.4.0
 [0.3.9]: https://github.com/DaBorsten/pptx-templates/compare/v0.3.8...v0.3.9

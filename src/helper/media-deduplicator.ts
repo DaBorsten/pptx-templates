@@ -1,4 +1,5 @@
-import { createHash } from 'crypto';
+import { Buffer } from 'buffer';
+import { sha1 } from '../platform';
 import IArchive, { ArchivedFile } from '../interfaces/iarchive';
 import { PptPaths } from './ppt-paths';
 
@@ -140,7 +141,7 @@ export class MediaDeduplicator {
   }
 
   static checksum(content: Buffer): string {
-    return createHash('sha1').update(content).digest('hex');
+    return sha1(content);
   }
 
   /**

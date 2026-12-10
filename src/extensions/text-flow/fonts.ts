@@ -1,10 +1,26 @@
-import fs from 'fs';
-import os from 'os';
+import { Buffer } from 'buffer';
 import path from 'path';
+import {
+  env,
+  homedir,
+  isBrowser,
+  osPlatform,
+  readdirSync,
+  requireFileSystem,
+  Stats,
+  statSync,
+} from '../../platform';
 import { log } from '../../helper/logger';
 import { FontFace, FontFaceInfo, readFontInfo } from './font-file';
 
 const FONT_FILE = /\.(ttf|otf|ttc)$/i;
+
+/**
+ * A font for `flow()`: the path of a font file (.ttf, .otf, .ttc) or a
+ * folder of them, or the contents of a font file with a name for messages.
+ */
+export type FontSource =
+  string | { name: string; data: Uint8Array | ArrayBuffer };
 
 /**
  * Fonts with the same metrics under another name. A server without the
@@ -38,17 +54,14 @@ const FALLBACK = [
 ];
 
 export const systemFontFolders = (): string[] => {
-  const home = os.homedir();
-  switch (process.platform) {
+  // a browser lets no page read its fonts
+  if (isBrowser) return [];
+  const home = homedir();
+  switch (osPlatform()) {
     case 'win32':
       return [
-        path.join(process.env.WINDIR ?? 'C:\\Windows', 'Fonts'),
-        path.join(
-          process.env.LOCALAPPDATA ?? '',
-          'Microsoft',
-          'Windows',
-          'Fonts',
-        ),
+        path.join(env('WINDIR') ?? 'C:\\Windows', 'Fonts'),
+        path.join(env('LOCALAPPDATA') ?? '', 'Microsoft', 'Windows', 'Fonts'),
       ];
     case 'darwin':
       return [
@@ -67,9 +80,9 @@ export const systemFontFolders = (): string[] => {
 };
 
 const listFontFiles = (entry: string, depth = 0): string[] => {
-  let stat: fs.Stats;
+  let stat: Stats;
   try {
-    stat = fs.statSync(entry);
+    stat = statSync(entry);
   } catch {
     return [];
   }
@@ -77,7 +90,7 @@ const listFontFiles = (entry: string, depth = 0): string[] => {
   if (!stat.isDirectory() || depth > 6) return [];
   let names: string[];
   try {
-    names = fs.readdirSync(entry).sort();
+    names = readdirSync(entry).sort();
   } catch {
     return [];
   }
@@ -124,19 +137,67 @@ const infoOf = (file: string): FontFaceInfo[] => {
   return info;
 };
 
-const faceOf = (info: FontFaceInfo): FontFace => {
+/**
+ * Fonts given as bytes, cached per data object (a browser preview renders
+ * often with the same fonts): the faces by `name`, the loaded faces by
+ * `name#index`. Gone with the data.
+ */
+type ByteFontCache = {
+  info: Map<string, FontFaceInfo[]>;
+  faces: Map<string, FontFace>;
+};
+const byteFontCache = new WeakMap<object, ByteFontCache>();
+
+const byteCacheOf = (data: object): ByteFontCache => {
+  let cache = byteFontCache.get(data);
+  if (!cache) {
+    cache = { info: new Map(), faces: new Map() };
+    byteFontCache.set(data, cache);
+  }
+  return cache;
+};
+
+const toBuffer = (data: Uint8Array | ArrayBuffer): Buffer =>
+  data instanceof Uint8Array
+    ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+    : Buffer.from(data);
+
+const byteInfoOf = (font: Exclude<FontSource, string>): FontFaceInfo[] => {
+  const cache = byteCacheOf(font.data).info;
+  let info = cache.get(font.name);
+  if (!info) {
+    try {
+      info = FontFace.describe(toBuffer(font.data), font.name);
+    } catch (error) {
+      throw new Error(
+        `flow(): font "${font.name}" is not a font file: ` +
+          (error as Error).message,
+        { cause: error },
+      );
+    }
+    cache.set(font.name, info);
+  }
+  return info;
+};
+
+/** `data`: the bytes of a font given as bytes, else read from info.file. */
+const faceOf = (
+  info: FontFaceInfo,
+  data?: Uint8Array | ArrayBuffer,
+): FontFace => {
   const key = `${info.file}#${info.index}`;
-  let face = faceCache.get(key);
+  const cache = data ? byteCacheOf(data).faces : faceCache;
+  let face = cache.get(key);
   if (!face) {
     try {
-      face = FontFace.load(info);
+      face = FontFace.load(info, data && toBuffer(data));
     } catch (error) {
       throw new Error(
         `flow(): cannot read font ${info.file}: ${(error as Error).message}`,
         { cause: error },
       );
     }
-    faceCache.set(key, face);
+    cache.set(key, face);
   }
   return face;
 };
@@ -147,21 +208,30 @@ export class FontRegistry {
   private index?: FontFaceInfo[];
   private readonly resolved = new Map<string, FontFace>();
   private readonly warned = new Set<string>();
+  /** The bytes of the faces of fonts given as bytes. */
+  private readonly data = new Map<FontFaceInfo, Uint8Array | ArrayBuffer>();
 
   /**
-   * @param folders Font files or folders, searched in this order. The
-   *   system font folders are appended unless `system` is false.
+   * @param folders Font files or folders, or fonts as bytes, searched in
+   *   this order. The system font folders are appended unless `system` is
+   *   false (default: true in Node, false in the browser, which has none).
    */
   constructor(
-    private readonly folders: string[] = [],
-    private readonly system = true,
+    private readonly folders: FontSource[] = [],
+    private readonly system = !isBrowser,
   ) {}
 
   /** The faces of `folders` only, listed once per registry. */
   private ownFaces(): FontFaceInfo[] {
-    this.ownIndex ??= this.folders
-      .flatMap((entry) => listFontFiles(entry))
-      .flatMap(infoOf);
+    this.ownIndex ??= this.folders.flatMap((entry) => {
+      if (typeof entry === 'string') {
+        requireFileSystem();
+        return listFontFiles(entry).flatMap(infoOf);
+      }
+      const info = byteInfoOf(entry);
+      info.forEach((face) => this.data.set(face, entry.data));
+      return info;
+    });
     return this.ownIndex;
   }
 
@@ -230,8 +300,10 @@ export class FontRegistry {
       info ??= this.ownFaces()[0] ?? this.faces()[0];
       if (!info) {
         throw new Error(
-          `flow(): no font to measure "${typeface}" with. Pass the font ` +
-            'files or their folder in the `fonts` option.',
+          `flow(): no font to measure "${typeface}" with. ` +
+            (isBrowser
+              ? 'Pass the fonts as bytes in the `fonts` option.'
+              : 'Pass the font files or their folder in the `fonts` option.'),
         );
       }
       if (!this.warned.has(family)) {
@@ -243,7 +315,7 @@ export class FontRegistry {
         );
       }
     }
-    const face = faceOf(info);
+    const face = faceOf(info, this.data.get(info));
     this.resolved.set(key, face);
     return face;
   }

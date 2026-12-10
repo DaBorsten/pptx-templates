@@ -1,7 +1,6 @@
+import { Buffer } from 'buffer';
 import { log } from './logger';
-import fs, { promises as fsp } from 'fs';
-import { Readable } from 'stream';
-import { pipeline } from 'stream/promises';
+import * as fs from '../platform';
 import path from 'path';
 import JSZip from 'jszip';
 import { MAX_PART_SIZE, readFastAsync } from './archive/jszip-fast-read';
@@ -19,10 +18,10 @@ const MAX_EXTRACTED_SIZE = 4 * MAX_PART_SIZE;
  */
 const getFilePathsRecursively = async (dir: string): Promise<string[]> => {
   // returns a flat array of absolute paths of all files recursively contained in the dir
-  const list = await fsp.readdir(dir);
+  const list = await fs.readdir(dir);
   const statPromises = list.map(async (file): Promise<string | string[]> => {
     const fullPath = path.resolve(dir, file);
-    const stat = await fsp.stat(fullPath);
+    const stat = await fs.stat(fullPath);
     if (stat && stat.isDirectory()) {
       return getFilePathsRecursively(fullPath);
     }
@@ -49,12 +48,7 @@ const createZipFromFolder = async (dir: string): Promise<JSZip> => {
       .reduce((zf, dirName) => zf.folder(dirName), z);
 
     // opened when JSZip reads it; createReadStream opens at once (EMFILE)
-    const lazy = Readable.from(
-      (async function* () {
-        yield* fs.createReadStream(filePath);
-      })(),
-      { objectMode: false },
-    );
+    const lazy = fs.lazyReadStream(filePath);
     zipFolder.file(path.basename(filePath), lazy);
     return z;
   }, new JSZip());
@@ -85,9 +79,9 @@ export const extractToFolder = async (
   destDir: string,
 ): Promise<void> => {
   const root = path.resolve(destDir);
-  await fsp.mkdir(root, { recursive: true });
+  await fs.mkdir(root, { recursive: true });
 
-  const zip = await new JSZip().loadAsync(await fsp.readFile(srcFile));
+  const zip = await new JSZip().loadAsync(await fs.readFile(srcFile));
 
   let extracted = 0;
   for (const entry of Object.values(zip.files)) {
@@ -113,10 +107,10 @@ export const extractToFolder = async (
     }
 
     if (entry.dir) {
-      await fsp.mkdir(dest, { recursive: true });
+      await fs.mkdir(dest, { recursive: true });
     } else {
       // some zips omit directory entries, so ensure the parent dir exists
-      await fsp.mkdir(path.dirname(dest), { recursive: true });
+      await fs.mkdir(path.dirname(dest), { recursive: true });
       // readFastAsync refuses a part above MAX_PART_SIZE before inflating it
       const data =
         ((await readFastAsync(entry, 'nodebuffer', false)) as Buffer) ??
@@ -127,7 +121,7 @@ export const extractToFolder = async (
           `${srcFile}: more than ${MAX_EXTRACTED_SIZE} bytes uncompressed (zip bomb?)`,
         );
       }
-      await fsp.writeFile(dest, data);
+      await fs.writeFile(dest, data);
     }
   }
 };
@@ -148,9 +142,9 @@ export const compressFolder = async (
     // pipeline settles on completion or on an error from either stream, so
     // callers (e.g. ArchiveFs.output) only continue - and clean up the
     // source folder - once the zip is fully written
-    await pipeline(
+    await fs.writeStreamToFile(
       zip.generateNodeStream({ streamFiles: true, ...options }),
-      fs.createWriteStream(destFile),
+      destFile,
     );
     log.info('Zip written successfully:', Date.now() - start, 'ms');
   } catch (ex) {

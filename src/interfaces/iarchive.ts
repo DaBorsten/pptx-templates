@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import ArchiveJszip from '../helper/archive/archive-jszip';
 import type { ContentTracker } from '../helper/content-tracker';
 import { ArchiveParams, AutomizerFile, AutomizerParams } from '../types/types';

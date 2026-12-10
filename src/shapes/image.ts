@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import { FileHelper } from '../helper/file-helper';
 import { PptPaths } from '../helper/ppt-paths';
 import { XmlHelper } from '../helper/xml-helper';

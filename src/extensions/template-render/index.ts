@@ -1,4 +1,5 @@
-import fs from 'fs';
+import { Buffer } from 'buffer';
+import { readFile } from '../../platform';
 import JSZip from 'jszip';
 import ArchiveJszip from '../../helper/archive/archive-jszip';
 import Archive from '../../helper/archive/archive';
@@ -45,7 +46,7 @@ type DeckSlide = {
 const loadContent = async (
   pptx: string | Buffer | Uint8Array | ArrayBuffer,
 ): Promise<Buffer> =>
-  typeof pptx === 'string' ? fs.promises.readFile(pptx) : toBuffer(pptx);
+  typeof pptx === 'string' ? readFile(pptx) : toBuffer(pptx);
 
 type SelectSlides = (available: number[]) => Promise<DeckSlide[]> | DeckSlide[];
 

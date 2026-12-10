@@ -1,4 +1,5 @@
-import fs from 'fs';
+import { Buffer } from 'buffer';
+import { readFileSync, realpathSync, requireFileSystem } from '../../platform';
 import path from 'path';
 import IArchive from '../../interfaces/iarchive';
 import { RootPresTemplate } from '../../interfaces/root-pres-template';
@@ -84,6 +85,8 @@ const readImageFile = (file: string, imageRoot: string | undefined) => {
       `IMAGE: "${file}" is a file path, but no imageRoot is set to read it from`,
     );
   }
+  // in the browser before path.resolve() needs a working directory
+  requireFileSystem();
   const root = path.resolve(imageRoot);
   const outside = (from: string, to: string) => {
     const back = path.relative(from, to);
@@ -94,15 +97,15 @@ const readImageFile = (file: string, imageRoot: string | undefined) => {
   }
   let real: string;
   try {
-    real = fs.realpathSync(path.resolve(root, file));
+    real = realpathSync(path.resolve(root, file));
   } catch {
     throw new Error(`IMAGE: file "${file}" not found in ${root}`);
   }
   // a symlink inside imageRoot may point anywhere
-  if (outside(fs.realpathSync(root), real)) {
+  if (outside(realpathSync(root), real)) {
     throw new Error(`IMAGE: "${file}" is outside of the imageRoot folder`);
   }
-  return fs.readFileSync(real);
+  return readFileSync(real);
 };
 
 /**
