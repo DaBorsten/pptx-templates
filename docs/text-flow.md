@@ -145,6 +145,29 @@ pres.addSlide('Columns.pptx', 1, (slide) => {
 });
 ```
 
+Or as bytes, with a name for messages, for example from a database or in the
+[browser](./browser.md#fonts-for-flow):
+
+```ts
+import fs from 'fs';
+import { modify } from 'pptx-templates';
+
+const fonts = [
+  { name: 'Carlito.ttf', data: fs.readFileSync('assets/fonts/Carlito.ttf') },
+];
+
+pres.addSlide('Columns.pptx', 1, (slide) => {
+  slide.modify(
+    modify.renderTemplate({ items: [] }, { fonts, systemFonts: false }),
+  );
+});
+```
+
+`systemFonts: false` measures with the `fonts` only, without the system font
+folders: the result is then the same on every machine, and in the browser
+(where it is the default). A preview in the browser matches the server's deck
+only this way.
+
 If a font cannot be found at all, `flow()` logs a warning and measures with
 Liberation Sans, Arial or another sans-serif font it finds instead.
 

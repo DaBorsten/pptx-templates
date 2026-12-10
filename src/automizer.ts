@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import { Slide } from './classes/slide';
 import {
   ArchiveParams,
@@ -27,8 +28,7 @@ import { SlideMasterRemover } from './classes/slide-master-remover';
 import { ROOT_TEMPLATE_ALIAS } from './constants/constants';
 import { ILayout } from './interfaces/ilayout';
 import path from 'path';
-import * as fs from 'fs';
-import { randomUUID } from 'crypto';
+import * as fs from './platform';
 import { XmlHelper } from './helper/xml-helper';
 import ModifyPresentationHelper from './helper/modify-presentation-helper';
 import { ContentTracker } from './helper/content-tracker';
@@ -136,10 +136,13 @@ export default class Automizer implements IPresentationProps {
 
     this.archiveParams = <ArchiveParams>{
       mode: params?.archiveType?.mode || 'jszip',
-      baseDir: params?.archiveType?.baseDir || __dirname + '/../cache',
+      baseDir:
+        params?.archiveType?.baseDir ||
+        // no __dirname in a browser bundle (and no fs mode either)
+        (typeof __dirname === 'string' ? __dirname : '.') + '/../cache',
       // one work dir per instance: parallel fs-mode instances wiped and
       // mixed a shared 'tmp'; a generated dir is removed after output
-      workDir: params?.archiveType?.workDir || 'tmp-' + randomUUID(),
+      workDir: params?.archiveType?.workDir || 'tmp-' + fs.randomUUID(),
       cleanupWorkDir:
         params?.archiveType?.cleanupWorkDir ??
         (params?.archiveType?.workDir ? undefined : true),
@@ -296,7 +299,7 @@ export default class Automizer implements IPresentationProps {
       const filepath = path.join(directory, file);
       const extension = getValidatedExtension(file);
       try {
-        fs.accessSync(filepath, fs.constants.F_OK);
+        fs.accessSync(filepath);
       } catch (_e) {
         throw new AutomizerError(`Can't load media: ${filepath} does not exist.`);
       }

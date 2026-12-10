@@ -1,6 +1,7 @@
+import { Buffer } from 'buffer';
 import { log } from '../logger';
 import Archive from './archive';
-import fs from 'fs';
+import * as fs from '../../platform';
 import JSZip, { InputType } from 'jszip';
 import {
   ArchiveParams,
@@ -36,7 +37,7 @@ export default class ArchiveJszip extends Archive implements IArchive {
 
   private async initialize() {
     if (typeof this.filename !== 'object') {
-      this.file = await fs.promises.readFile(this.filename);
+      this.file = await fs.readFile(this.filename);
     } else {
       this.file = this.filename as Buffer;
     }
@@ -118,7 +119,7 @@ export default class ArchiveJszip extends Archive implements IArchive {
   async output(location: string, params: AutomizerParams): Promise<void> {
     const content = await this.getContent(params);
 
-    await fs.promises.writeFile(location, content).catch((err) => {
+    await fs.writeFile(location, content).catch((err) => {
       log.error(err);
       throw new Error(`Could not write output file: ${location}`);
     });

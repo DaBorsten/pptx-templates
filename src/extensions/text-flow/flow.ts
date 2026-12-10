@@ -1,7 +1,7 @@
 import { serializeXml } from '../../helper/xml-serializer';
 import { XmlElement } from '../../types/xml-types';
 import { log } from '../../helper/logger';
-import { FontRegistry } from './fonts';
+import { FontRegistry, FontSource } from './fonts';
 import { measureParagraph, ParagraphMetrics, stackHeight } from './layout';
 import { BoxGeometry, ShapeStyles, SlideStyles } from './styles';
 
@@ -22,8 +22,13 @@ export type FlowHost = {
 };
 
 export type FlowOptions = {
-  /** Font files or folders, searched before the system fonts. */
-  fonts?: string[];
+  /** Font files or folders, or fonts as bytes, searched before the system fonts. */
+  fonts?: FontSource[];
+  /**
+   * Whether the system fonts are searched after `fonts`. Default: true in
+   * Node, false in the browser.
+   */
+  systemFonts?: boolean;
   /** Entries that fit nowhere: log a warning (default) or throw. */
   flowOverflow?: 'warn' | 'error';
   /**
@@ -311,7 +316,7 @@ export class TextFlow {
         this.fingerprints.set(body, this.fingerprint(body));
       }
     });
-    this.fonts = new FontRegistry(options.fonts ?? []);
+    this.fonts = new FontRegistry(options.fonts ?? [], options.systemFonts);
   }
 
   /** The sources of the flow() lists, one per group of boxes. */

@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import {
   CornerRadius,
   ImageBorder,
@@ -5,6 +6,7 @@ import {
   ShapePreset,
 } from '../shape-geometry/types';
 import type { FlowCache, FlowPlan, FlowShown } from '../text-flow/flow';
+import type { FontSource } from '../text-flow/fonts';
 
 /** Values (and functions) the expressions in template tags can reference. */
 export type TemplateData = Record<string, unknown>;
@@ -71,11 +73,18 @@ export type RenderTemplateOptions = {
   imageRoot?: string;
   /**
    * Font files (.ttf, .otf, .ttc) or folders that `flow()` measures text
-   * with. They are searched first, then the system font folders. Fonts with
-   * the same metrics stand in for missing ones (Liberation Sans for Arial,
-   * Carlito for Calibri, …).
+   * with, or fonts as bytes: `{ name: 'Carlito', data }`. They are searched
+   * first, then the system font folders. Fonts with the same metrics stand
+   * in for missing ones (Liberation Sans for Arial, Carlito for Calibri, …).
+   * In the browser, only bytes.
    */
-  fonts?: string[];
+  fonts?: FontSource[];
+  /**
+   * Whether `flow()` searches the system font folders after `fonts`.
+   * Default: true in Node, false in the browser. Pass `false` (and the
+   * fonts as bytes) where a server and a browser must break the same lines.
+   */
+  systemFonts?: boolean;
   /**
    * What `flow()` does with entries that fit into none of its text boxes:
    * log a warning (`'warn'`, default) or throw (`'error'`). `flowRest(list)`

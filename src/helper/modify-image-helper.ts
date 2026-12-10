@@ -1,10 +1,11 @@
+import { Buffer } from 'buffer';
 import { log } from './logger';
 import { XmlElement } from '../types/xml-types';
 import { ImageStyle } from '../types/modify-types';
 import { getMediaBuffer } from '../types/types';
 import slugify from 'slugify';
 import { imageDimensions } from './image-dimensions';
-import fs from 'fs';
+import { readFileSync } from '../platform';
 import { IPresentationProps } from '../interfaces/ipresentation-props';
 import { XmlHelper } from './xml-helper';
 import {
@@ -60,7 +61,7 @@ export default class ModifyImageHelper {
             'Media file not found in template archive in path: ' + filename,
           );
         }
-        const buffer = getMediaBuffer(mediaFile, fs.readFileSync);
+        const buffer = getMediaBuffer(mediaFile, readFileSync);
         const _dimensions = imageDimensions(buffer);
         newImageDimensions.width = _dimensions.width;
         newImageDimensions.height = _dimensions.height;

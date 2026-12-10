@@ -1,4 +1,5 @@
-import fs from 'fs';
+import { Buffer } from 'buffer';
+import { readFileSync } from '../../platform';
 import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 import {
@@ -38,7 +39,7 @@ export const listTemplateCommands = async (
   pptx: string | Buffer | Uint8Array | ArrayBuffer,
   options?: ListTemplateCommandsOptions,
 ): Promise<TemplateCommand[]> => {
-  const content = typeof pptx === 'string' ? fs.readFileSync(pptx) : pptx;
+  const content = typeof pptx === 'string' ? readFileSync(pptx) : pptx;
   const zip = await JSZip.loadAsync(content);
   const { pattern } = tagSyntax(options);
 

@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from 'async_hooks';
+import { createAsyncContext } from '../platform';
 
 /**
  * Logging verbosity:
@@ -71,7 +71,7 @@ export class NullLogger implements ILogger {
 // Automizer is therefore scoped to its async call tree via AsyncLocalStorage:
 // each Automizer wraps its entry points in runWithLogger(), so two instances
 // running concurrently each log through their own logger.
-const activeLogger = new AsyncLocalStorage<ILogger>();
+const activeLogger = createAsyncContext<ILogger>();
 
 // Fallback for calls outside any Automizer entry point.
 const defaultLogger: ILogger = new ConsoleLogger();

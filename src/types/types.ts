@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import { ElementSubtype, ElementType } from '../enums/element-type';
 import {
   ElementInfo,

@@ -1,3 +1,5 @@
+import { Buffer } from 'buffer';
+
 /**
  * Minimal, loop-safe image dimension detection for the media formats that
  * commonly appear in .pptx files: PNG, JPEG, GIF, BMP, WebP and SVG. Every

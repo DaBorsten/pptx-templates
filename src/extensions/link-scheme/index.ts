@@ -1,11 +1,11 @@
-import { AsyncLocalStorage } from 'async_hooks';
+import { createAsyncContext } from '../../platform';
 
 /** Schemes an external hyperlink may use without opting in. */
 export const DEFAULT_LINK_SCHEMES = ['http', 'https', 'mailto', 'tel'];
 
 // Static helpers write links without an Automizer instance, so the opt-in
 // travels with the async call tree, like the logger (helper/logger.ts).
-const extraSchemes = new AsyncLocalStorage<string[]>();
+const extraSchemes = createAsyncContext<string[]>();
 
 /**
  * Runs `fn` with `schemes` allowed on top of the defaults and of any

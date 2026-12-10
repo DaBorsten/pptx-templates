@@ -6,6 +6,28 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+### Added
+
+- `renderDeck` runs in the browser: bundled by esbuild, Vite, webpack or the
+  Angular application builder (`platform: 'browser'`), it takes the template
+  as bytes and returns the .pptx as bytes. The `browser` field of
+  package.json swaps the Node parts (`fs`, `zlib`, `crypto`, `path`,
+  `async_hooks`) for browser versions; no polyfill settings needed. File
+  paths (template, `imageRoot`, `fonts`) fail there with "file paths are
+  not supported in the browser, pass the bytes"; `slide.generate()`
+  (PptxGenJS) is left out. See docs/browser.md.
+- `fonts` takes fonts as bytes: `{ name: 'Carlito.ttf', data }` with a
+  `Uint8Array` or `ArrayBuffer`, alone or mixed with paths.
+- `systemFonts: false` measures `flow()` with the `fonts` only, without the
+  system font folders. Default: true in Node, false in the browser. With the
+  same font bytes on both sides, a browser preview breaks its lists where the
+  server's deck does.
+
+### Changed
+
+- New dependencies `buffer` and `path-browserify` (for browser bundles; Node
+  uses its own modules).
+
 ## [0.5.0] - 2026-12-05
 
 ### Security

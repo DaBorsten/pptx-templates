@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import zlib from 'zlib';
 import JSZip from 'jszip';
 import { readFast } from '../../helper/archive/jszip-fast-read';

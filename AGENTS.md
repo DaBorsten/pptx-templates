@@ -46,6 +46,7 @@ has to work with any package manager and on Node.
 | Visual check | `bun run test:visual` | needs Docker |
 | Look at a deck | `bun run render <file.pptx>` | needs Docker; PNGs in `__tests__/render-output/<name>/` |
 | PowerPoint check | `bun run check:powerpoint` | Windows with PowerPoint; opens the test outputs, run after the tests |
+| Browser bundle | `bun run check:browser` | builds, then bundles `dist/` with esbuild for the browser; fails on any unmapped Node module |
 
 Before calling a change done, run `bun run check`. CI
 (`.github/workflows/ci.yml`) also runs the schema and visual checks. Every
@@ -97,6 +98,15 @@ tools/               ai-instructor, fork (upstream sync), validate-pptx, render-
 
 ## Conventions and gotchas
 
+- **Node APIs go through `src/platform`**: `renderDeck` runs in the browser
+  (docs/browser.md). Don't import `fs`, `os`, `crypto`, `zlib`, `stream` or
+  `async_hooks` in `src/` (the CLI, the linter's config/watch and `dev.ts`
+  excepted); add what you need to both `platform/index.ts` and
+  `index.browser.ts`. `path` is fine (mapped to `path-browserify`); import
+  `Buffer` from `'buffer'`; no `process`, `__dirname` or `require` at
+  runtime. A file that needs Node as a whole gets a `.browser.ts` twin and a
+  `browser` entry in package.json. `__tests__/browser-bundle.test.ts` runs
+  the bundle without Node globals.
 - **Part paths** come from `helper/ppt-paths.ts` (`PptPaths.slide(n)`, …). Don't
   build `ppt/...` strings inline. Slide/master/layout numbers are 1-based and
   file-name-driven.

@@ -1,7 +1,7 @@
+import { Buffer } from 'buffer';
 import { ArchiveError } from '../../errors';
 import Archive from './archive';
-import fs, { promises as fsPromises } from 'fs';
-import { createHash, randomUUID } from 'crypto';
+import * as fs from '../../platform';
 import path from 'path';
 import JSZip, { InputType } from 'jszip';
 import {
@@ -89,12 +89,12 @@ export default class ArchiveFs extends Archive implements IArchive {
 
     // extract beside the target and rename, so a parallel instance never
     // sees a half-extracted template
-    const tmpDir = targetDir.slice(0, -1) + '.' + randomUUID();
+    const tmpDir = targetDir.slice(0, -1) + '.' + fs.randomUUID();
     try {
       await extractToFolder(file, tmpDir);
       await ArchiveFs.renameDir(tmpDir, targetDir);
     } catch (error) {
-      await fsPromises.rm(tmpDir, { recursive: true, force: true });
+      await fs.rm(tmpDir, { recursive: true, force: true });
       if (!exists(targetDir)) {
         throw error;
       }
@@ -109,7 +109,7 @@ export default class ArchiveFs extends Archive implements IArchive {
   static async renameDir(from: string, to: string): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
-        await fsPromises.rename(from, to);
+        await fs.rename(from, to);
         return;
       } catch (error) {
         if (exists(to)) return;
@@ -125,9 +125,8 @@ export default class ArchiveFs extends Archive implements IArchive {
     const info = FileHelper.getFileInfo(file);
     // the same file name in another folder, or an edited file, is another template
     const stat = exists(file) ? fs.statSync(file) : undefined;
-    const key = createHash('sha256')
-      .update(path.resolve(file) + '|' + stat?.size + '|' + stat?.mtimeMs)
-      .digest('hex')
+    const key = fs
+      .sha256(path.resolve(file) + '|' + stat?.size + '|' + stat?.mtimeMs)
       .slice(0, 16);
     this.templateDir = this.templatesDir + info.base + '-' + key + '/';
     return this.templateDir;
@@ -155,7 +154,7 @@ export default class ArchiveFs extends Archive implements IArchive {
       return files;
     }
 
-    const entries = await fsPromises.readdir(path, { withFileTypes: true });
+    const entries = await fs.readdir(path, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) {
         files.push({
@@ -172,7 +171,7 @@ export default class ArchiveFs extends Archive implements IArchive {
     await this.ensureOpen();
 
     const path = this.getPath(file);
-    return await fsPromises.readFile(path);
+    return await fs.readFile(path);
   }
 
   getPath(file: string): string {
@@ -198,7 +197,7 @@ export default class ArchiveFs extends Archive implements IArchive {
     await this.ensureOpen();
     const filename = ArchiveFs.inside(this.workDir, file);
     ensureDirectoryExistence(filename);
-    await fsPromises.writeFile(filename, data);
+    await fs.writeFile(filename, data);
     return this;
   }
 
@@ -206,7 +205,7 @@ export default class ArchiveFs extends Archive implements IArchive {
     await this.ensureOpen();
     const path = this.getPath(file);
     if (exists(path)) {
-      await fsPromises.unlink(path);
+      await fs.unlink(path);
     }
     // a buffered DOM would be serialized back into the archive on output
     this.buffer.delete(file);
@@ -218,7 +217,7 @@ export default class ArchiveFs extends Archive implements IArchive {
     this.setOptions(params);
 
     if (exists(location)) {
-      await fsPromises.rm(location);
+      await fs.rm(location);
     }
 
     await compressFolder(this.workDir, location, this.options);
@@ -233,7 +232,7 @@ export default class ArchiveFs extends Archive implements IArchive {
       return;
     }
 
-    await fsPromises.rm(this.workDir, { recursive: true, force: true });
+    await fs.rm(this.workDir, { recursive: true, force: true });
   }
 
   async readXml(file: string): Promise<XmlDocument> {

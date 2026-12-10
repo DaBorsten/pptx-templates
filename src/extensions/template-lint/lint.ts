@@ -1,4 +1,5 @@
-import fs from 'fs';
+import { Buffer } from 'buffer';
+import { readFileSync } from '../../platform';
 import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 import { XmlDocument, XmlElement } from '../../types/xml-types';
@@ -1088,7 +1089,7 @@ const runLinter = async (
   options: LintTemplateOptions,
   usage?: UsageSink,
 ): Promise<TemplateLinter> => {
-  const content = typeof pptx === 'string' ? fs.readFileSync(pptx) : pptx;
+  const content = typeof pptx === 'string' ? readFileSync(pptx) : pptx;
   const zip = await JSZip.loadAsync(content);
   const linter = new TemplateLinter(options, usage);
 

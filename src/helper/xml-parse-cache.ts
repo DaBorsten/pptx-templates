@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { sha1 } from '../platform';
 import { DOMParser } from '@xmldom/xmldom';
 import { XmlDocument } from '../types/xml-types';
 import { cloneDocument } from './xml-clone';
@@ -52,7 +52,7 @@ export class XmlParseCache {
   }
 
   private remember(xmlString: string, parsed: XmlDocument): void {
-    const checksum = createHash('sha1').update(xmlString).digest('base64');
+    const checksum = sha1(xmlString);
     if (!this.seenOnce.has(checksum)) {
       if (this.seenOnce.size < XmlParseCache.MAX_SEEN) {
         this.seenOnce.add(checksum);

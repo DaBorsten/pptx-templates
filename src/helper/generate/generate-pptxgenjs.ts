@@ -1,4 +1,3 @@
-import { randomUUID } from 'crypto';
 import PptxGenJS from '../../vendor/pptxgenjs';
 import { ISlide } from '../../interfaces/islide';
 import Automizer from '../../automizer';
@@ -11,6 +10,7 @@ import {
 import { IGenerator } from '../../interfaces/igenerator';
 import { IPptxGenJSSlide } from '../../interfaces/ipptxgenjs-slide';
 import { repairSvgFallbacks } from '../../extensions/pptxgenjs-compat';
+import { randomUUID } from '../../platform';
 
 /**
  * Using pptxGenJs on an automizer ISlide will create a temporary pptx template

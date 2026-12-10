@@ -369,6 +369,64 @@ test('fonts: a broken font file names the file instead of crashing', () => {
   }
 });
 
+test('fonts as bytes measure like the same files', () => {
+  const file = `${__dirname}/fonts/LiberationSans-Regular.ttf`;
+  const bytes = fs.readFileSync(file);
+  const fromFile = new FontRegistry([file], false).face('Arial');
+  // Uint8Array view and ArrayBuffer, as a browser has them
+  const view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const copy = view.slice().buffer;
+  for (const data of [view, copy]) {
+    const face = new FontRegistry([{ name: 'Sans.ttf', data }], false).face(
+      'Arial',
+    );
+    expect(face.info.file).toBe('Sans.ttf');
+    expect(face.info.families).toEqual(fromFile.info.families);
+    for (const char of 'AWmi .,ü€') {
+      expect(face.advance(char.codePointAt(0))).toBe(
+        fromFile.advance(char.codePointAt(0)),
+      );
+    }
+  }
+  // bytes and paths mix, in the order given
+  const bold = `${__dirname}/fonts/LiberationSans-Bold.ttf`;
+  const mixed = new FontRegistry([{ name: 'Regular', data: view }, bold], false);
+  expect(mixed.face('Liberation Sans').info.file).toBe('Regular');
+  expect(mixed.face('Liberation Sans', true).info.file).toBe(bold);
+  // the same name with other bytes is another font
+  const other = syntheticFont({ legacy: 'Arial' });
+  expect(
+    new FontRegistry([{ name: 'Sans.ttf', data: other }], false).face('Arial')
+      .info.families,
+  ).toEqual(['arial']);
+});
+
+test('fonts as bytes that are no font name the font', () => {
+  const registry = new FontRegistry(
+    [{ name: 'notes.txt', data: new TextEncoder().encode('no font') }],
+    false,
+  );
+  expect(() => registry.face('Arial')).toThrow(
+    'flow(): font "notes.txt" is not a font file',
+  );
+});
+
+test('renderTemplate: fonts as bytes and systemFonts: false', async () => {
+  const bytes = ['LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf'].map(
+    (name) => ({ name, data: fs.readFileSync(`${__dirname}/fonts/${name}`) }),
+  );
+  await render('text-flow-font-bytes.pptx', columns, { items: entries(24) }, {
+    fonts: bytes,
+    systemFonts: false,
+  });
+  // the same columns as with the font folder
+  expect(await columnsOf('text-flow-font-bytes.pptx')).toEqual([
+    range(1, 8),
+    range(9, 16),
+    range(17, 24),
+  ]);
+});
+
 test('flowArguments finds the list of each flow() call', () => {
   expect(flowArguments('FOR item IN flow(items)')).toEqual([
     { source: 'items', key: 'items' },

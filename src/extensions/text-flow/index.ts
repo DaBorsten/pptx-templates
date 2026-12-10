@@ -10,5 +10,6 @@ export {
   flowPlanEntries,
 } from './flow';
 export type { FlowCall, FlowHost, FlowOptions, FlowPlan } from './flow';
+export type { FontSource } from './fonts';
 export { loadSlideStyles } from './slide-styles';
 export type { SlideStyles } from './styles';

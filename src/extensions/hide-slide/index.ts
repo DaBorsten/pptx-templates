@@ -2,7 +2,8 @@
  * `{{HIDE-SLIDE condition}}` in the speaker notes of a slide: `renderDeck`
  * leaves the slide out when the condition is true. See docs/hide-slide.md.
  */
-import fs from 'fs';
+import { Buffer } from 'buffer';
+import { readFile } from '../../platform';
 import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 import { serializeXml } from '../../helper/xml-serializer';
@@ -215,8 +216,7 @@ export const isSlideHidden = async (
   data: TemplateData,
   options: IsSlideHiddenOptions = {},
 ): Promise<boolean> => {
-  const content =
-    typeof pptx === 'string' ? await fs.promises.readFile(pptx) : pptx;
+  const content = typeof pptx === 'string' ? await readFile(pptx) : pptx;
   const zip = await JSZip.loadAsync(content);
   const conditions = await hideSlideConditions(zip, slide, options);
   try {

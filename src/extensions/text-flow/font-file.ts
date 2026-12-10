@@ -1,4 +1,11 @@
-import fs from 'fs';
+import { Buffer } from 'buffer';
+import {
+  closeSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from '../../platform';
 
 /**
  * Minimal reader for TrueType/OpenType fonts (.ttf, .otf) and collections
@@ -9,6 +16,7 @@ import fs from 'fs';
 
 /** Name and style of one face, read without loading the whole file. */
 export type FontFaceInfo = {
+  /** The file path, or the name of a font given as bytes. */
   file: string;
   /** Index inside a .ttc collection, else 0. */
   index: number;
@@ -35,13 +43,13 @@ type Source = {
 };
 
 const fileSource = (fd: number): Source => {
-  const size = fs.fstatSync(fd).size;
+  const size = fstatSync(fd).size;
   return {
     read(offset, length) {
       // a lying table length must not allocate gigabytes
       length = Math.max(0, Math.min(length, size - offset));
       const buffer = Buffer.alloc(length);
-      const bytes = fs.readSync(fd, buffer, 0, length, offset);
+      const bytes = readSync(fd, buffer, 0, length, offset);
       return bytes === length ? buffer : buffer.subarray(0, bytes);
     },
   };
@@ -166,11 +174,11 @@ const describe = (source: Source, file: string): FontFaceInfo[] =>
 
 /** Names and styles of the faces in a font file (partial reads only). */
 export const readFontInfo = (file: string): FontFaceInfo[] => {
-  const fd = fs.openSync(file, 'r');
+  const fd = openSync(file, 'r');
   try {
     return describe(fileSource(fd), file);
   } finally {
-    fs.closeSync(fd);
+    closeSync(fd);
   }
 };
 
@@ -227,7 +235,7 @@ export class FontFace {
   }
 
   static load(info: FontFaceInfo, data?: Buffer): FontFace {
-    return new FontFace(data ?? fs.readFileSync(info.file), info);
+    return new FontFace(data ?? readFileSync(info.file), info);
   }
 
   /** Faces of a font file given as contents (option `fonts`). */
