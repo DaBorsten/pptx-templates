@@ -6,6 +6,8 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-10
+
 ### Added
 
 - `renderDeck` runs in the browser: bundled by esbuild, Vite, webpack or the
@@ -33,6 +35,13 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
   SHA-1: about 15 % faster renders in Node, more in the browser.
 - New dependencies `buffer` and `path-browserify` (for browser bundles; Node
   uses its own modules).
+
+### Security
+
+- `pptx-templates init` creates its temporary file exclusively, so a file or
+  symlink planted at that name in a shared folder is never written through
+  (CodeQL `js/insecure-temporary-file`). The data file keeps its mode; a new
+  one gets 0644.
 
 ## [0.5.0] - 2026-12-05
 
@@ -656,7 +665,8 @@ for that history.
   into one `.png` part. The fallback now gets the same placeholder PNG that
   pptxgenjs 3.12 wrote.
 
-[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.3.9...v0.4.0
 [0.3.9]: https://github.com/DaBorsten/pptx-templates/compare/v0.3.8...v0.3.9
