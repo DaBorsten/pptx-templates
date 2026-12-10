@@ -142,10 +142,13 @@ export default function llmsTxtPlugin(context: LoadContext): Plugin {
         );
 
         const htmlPath = path.join(outDir, `${routeOf(doc) || 'index'}.html`);
-        if (!fs.existsSync(htmlPath)) {
+        let html: string;
+        try {
+          html = fs.readFileSync(htmlPath, 'utf-8');
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
           throw new Error(`llms-txt: no HTML page for ${doc.source} at ${htmlPath}`);
         }
-        const html = fs.readFileSync(htmlPath, 'utf-8');
         const link = `<link rel="alternate" type="text/markdown" href="${escapeAttr(twinUrl(doc))}">`;
         if (!html.includes('</head>')) {
           throw new Error(`llms-txt: no </head> in ${htmlPath}`);
