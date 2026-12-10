@@ -95,8 +95,10 @@ beforeAll(async () => {
  * A context with what browsers and Node have in common, nothing of Node's
  * own: a Node module or global the bundle still uses fails here.
  */
-const browserContext = () => {
+const browserContext = ({ compressionStream = true } = {}) => {
   const context = vm.createContext({
+    // browsers since 2023; older ones get JSZip's packing
+    ...(compressionStream ? { CompressionStream } : {}),
     console,
     setTimeout,
     clearTimeout,
@@ -311,8 +313,39 @@ test('renderDeck in the browser bundle renders the slides as in Node', async () 
     true,
   );
 
+  // packed with CompressionStream: XML parts deflated, as in Node
+  const zip = await JSZip.loadAsync(browserPptx);
+  for (const name of Object.keys(zip.files).filter((n) => /\.xml$/.test(n))) {
+    const magic = (
+      zip.files[name] as unknown as { _data: { compression: { magic: string } } }
+    )._data.compression.magic;
+    expect({ name, magic }).toEqual({ name, magic: '\x08\x00' });
+  }
+
   const report = await checkPptxInvariants(browserPptx);
   expect(report.errors).toEqual([]);
+}, 60000);
+
+test('without CompressionStream, JSZip packs the same parts', async () => {
+  const pptx = await template();
+  const fonts = fontFiles.map((name) => ({
+    name,
+    data: fs.readFileSync(`${__dirname}/fonts/${name}`),
+  }));
+  const render = async (compressionStream: boolean) => {
+    const { api, bytes, parse } = browserContext({ compressionStream });
+    return partsOf(
+      await api.renderDeck(
+        bytes(pptx),
+        { ...parse(JSON.stringify(data)), logo: bytes(png) },
+        {
+          fonts: fonts.map((f) => ({ name: f.name, data: bytes(f.data) })),
+          systemFonts: false,
+        },
+      ),
+    );
+  };
+  expect(await render(false)).toEqual(await render(true));
 }, 60000);
 
 test('countFlowPages, isSlideHidden and lintTemplate in the browser bundle', async () => {

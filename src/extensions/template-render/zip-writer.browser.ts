@@ -1,22 +1,43 @@
 import { Buffer } from 'buffer';
 import JSZip from 'jszip';
+import { generateWithJszip, packPptx } from './zip-pack';
 
 /**
  * Browser build of ./zip-writer.ts (chosen by the `browser` field of
- * package.json): JSZip packs the deck, deflating with the pako it brings.
- * Slower than Node's zlib, same entries in the same order: no folder
- * entries, `[Content_Types].xml` first.
+ * package.json): the same packing, deflating with the browser's native
+ * CompressionStream('deflate-raw') (Chrome 103, Firefox 113, Safari 16.4).
+ * Where that is missing, JSZip packs the deck with pako, about four times
+ * slower; the entries are the same either way.
  */
-export const generatePptx = async (zip: JSZip): Promise<Buffer> => {
-  const names = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
-  const first = names.indexOf('[Content_Types].xml');
-  if (first > 0) names.unshift(...names.splice(first, 1));
-  // the same part objects: unchanged parts keep their compressed bytes
-  const parts = new JSZip();
-  names.forEach((name) => (parts.files[name] = zip.files[name]));
-  const bytes = await parts.generateAsync({
-    type: 'uint8array',
-    compression: 'DEFLATE',
-  });
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+export const generatePptx = (zip: JSZip): Promise<Buffer> =>
+  deflateRawSupported() ? packPptx(zip, deflateRaw) : generateWithJszip(zip);
+
+const deflateRawSupported = (): boolean => {
+  if (typeof CompressionStream !== 'function') return false;
+  try {
+    new CompressionStream('deflate-raw');
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const deflateRaw = async (content: Buffer): Promise<Buffer> => {
+  const stream = new CompressionStream('deflate-raw');
+  const writer = stream.writable.getWriter();
+  // not awaited: the readable side must be drained at the same time
+  const written = writer
+    .write(content as Uint8Array<ArrayBuffer>)
+    .then(() => writer.close());
+  // an error also fails reader.read(), which throws it; no unhandled rejection
+  written.catch((): void => undefined);
+  const chunks: Uint8Array[] = [];
+  const reader = stream.readable.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+  }
+  await written;
+  return Buffer.concat(chunks);
 };

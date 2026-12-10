@@ -89,5 +89,8 @@ renders, the parsed fonts are cached per object.
   `AsyncLocalStorage` in Node. The browser has none: renders that run at the
   same time may use each other's logger and link schemes. One render at a
   time works as in Node.
-- Packing the .pptx uses JSZip's deflate in the browser, which is slower
-  than Node's zlib. The slides are the same, the file's bytes are not.
+- Packing the .pptx deflates with the browser's `CompressionStream`
+  (Chrome 103, Firefox 113, Safari 16.4); older browsers fall back to
+  JSZip's deflate, about four times slower. Reading the template goes
+  through JSZip, so a browser render still takes up to twice as long as in
+  Node. The slides are the same, the file's bytes may not be.

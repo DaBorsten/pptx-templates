@@ -25,6 +25,12 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ### Changed
 
+- `renderDeck` in the browser packs the .pptx with the native
+  `CompressionStream` instead of JSZip's JavaScript deflate: 2 to 4 times
+  faster for decks with media or several masters. Browsers without
+  `deflate-raw` support keep JSZip's packing.
+- The XML parse cache keys its texts with a fast 64-bit hash instead of
+  SHA-1: about 15 % faster renders in Node, more in the browser.
 - New dependencies `buffer` and `path-browserify` (for browser bundles; Node
   uses its own modules).
 
