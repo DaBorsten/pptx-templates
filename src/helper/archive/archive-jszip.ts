@@ -12,6 +12,7 @@ import IArchive, { ArchivedFile } from '../../interfaces/iarchive';
 import { XmlDocument } from '../../types/xml-types';
 import path from 'path';
 import { readFastAsync, rememberWritten } from './jszip-fast-read';
+import { assertZipLimits } from '../../extensions/limits';
 
 export default class ArchiveJszip extends Archive implements IArchive {
   archive: JSZip;
@@ -43,6 +44,7 @@ export default class ArchiveJszip extends Archive implements IArchive {
     }
     const zip = new JSZip();
     this.archive = await zip.loadAsync(this.file as unknown as InputType);
+    assertZipLimits(this.archive, this.params?.limits);
 
     return this;
   }
@@ -112,6 +114,7 @@ export default class ArchiveJszip extends Archive implements IArchive {
 
     const newArchive = new ArchiveJszip(file, this.params);
     newArchive.archive = await zip.loadAsync(contents as unknown as InputType);
+    assertZipLimits(newArchive.archive, this.params?.limits);
 
     return newArchive;
   }

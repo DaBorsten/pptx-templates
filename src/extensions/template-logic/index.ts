@@ -6,6 +6,23 @@ import { RootPresTemplate } from '../../interfaces/root-pres-template';
 import { RenderContext, TemplateRenderer } from './renderer';
 import { RenderTemplateOptions, TemplateData } from './types';
 import { loadSlideStyles } from '../text-flow';
+import { ExpressionBudget, newExpressionBudget } from './expression';
+
+/**
+ * One budget per output archive: the slides of a deck share it, so a deck
+ * cannot multiply the limit by its number of slides or flow() pages.
+ * Keyed by the archive, nothing shared between Automizer instances.
+ */
+const budgets = new WeakMap<IArchive, ExpressionBudget>();
+const budgetOf = (
+  archive: IArchive,
+  options?: RenderTemplateOptions,
+): ExpressionBudget => {
+  if (!budgets.has(archive)) {
+    budgets.set(archive, newExpressionBudget(options?.limits));
+  }
+  return budgets.get(archive);
+};
 
 /** What slide.modify() passes as second argument (a Slide/Master/Layout). */
 type PartContext = {
@@ -78,6 +95,7 @@ export const renderTemplate =
       },
       styles,
       countOnly: part?.countOnly,
+      budget: part?.targetArchive && budgetOf(part.targetArchive, options),
     };
 
     const renderer = new TemplateRenderer(await data, options, renderContext);

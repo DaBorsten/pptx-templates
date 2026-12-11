@@ -5,6 +5,7 @@
 import { Buffer } from 'buffer';
 import { readFile } from '../../platform';
 import JSZip from 'jszip';
+import { loadZip } from '../limits';
 import { DOMParser } from '@xmldom/xmldom';
 import { serializeXml } from '../../helper/xml-serializer';
 import { XmlDocument, XmlElement } from '../../types/xml-types';
@@ -65,7 +66,7 @@ const paragraphText = (paragraph: XmlElement): string =>
     .map((t) => t.textContent)
     .join('');
 
-const RUN_TEXT = /<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>/g;
+const RUN_TEXT = /<a:t(?:\s[^<>]*)?>([^<]*)<\/a:t>/g;
 
 /**
  * Cheap pre-check on the XML of a notes part, before parsing it: whether
@@ -217,7 +218,7 @@ export const isSlideHidden = async (
   options: IsSlideHiddenOptions = {},
 ): Promise<boolean> => {
   const content = typeof pptx === 'string' ? await readFile(pptx) : pptx;
-  const zip = await JSZip.loadAsync(content);
+  const zip = await loadZip(content, options.limits);
   const conditions = await hideSlideConditions(zip, slide, options);
   try {
     return await evaluateHideConditions(

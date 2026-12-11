@@ -371,6 +371,7 @@ pres.addSlide('TextReplace.pptx', 1, (slide) => {
 | `additionalJsContext` | | Extra helpers and constants. `data` takes precedence |
 | `strict` | `false` | Throw on unknown top-level names instead of treating them as `undefined` |
 | `allowStringPatterns` | `false` | Let `match`, `matchAll` and `search` take a string pattern (`name.match('^A')`). Only for templates you trust: a crafted pattern can block the process |
+| `limits` | see [untrusted input](./browser.md#untrusted-input) | How large a template may be and how much its expressions may compute for a deck; raise a limit or set it to `Infinity` for trusted templates |
 | `allowedLinkSchemes` | | Schemes `{{LINK}}` and `<a href>` in `{{HTML}}` may use besides `http`, `https`, `mailto` and `tel`, e.g. `['file']`. See [allowed link schemes](./hyperlinks.md#allowed-link-schemes) |
 | `rejectNullish` | `false` | Throw when an insertion is `null` or `undefined` |
 | `errorHandler(error, command)` | | Called when a command fails. Its return value is used instead (inserted text, condition, list, …) |
@@ -407,7 +408,13 @@ only some slides in a new order (`slides: [3, 1]`). A tag that fails rejects
 with a `TemplateRenderError` whose message starts with the slide number:
 `slide 2: {{euro(p.preis)}}: Not a function …`.
 A slide whose [`flow()`](./text-flow.md) list is longer than its text boxes
-is repeated as often as the list needs.
+is repeated as often as the list needs, up to `limits.flowPages` times
+(default 1000).
+Jump links between slides of the template go to the first copy of the
+slide they point at; a link to a slide the deck leaves out is removed.
+For a template from an untrusted source, `untrustedTemplate: true` refuses
+one with macros, OLE objects, linked files or program actions; see
+[untrusted input](./browser.md#untrusted-input).
 
 The same from the command line:
 

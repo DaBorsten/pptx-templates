@@ -40,11 +40,14 @@ type TableDirectory = Map<string, { offset: number; length: number }>;
 /** Random access to a font file: partial reads while indexing. */
 type Source = {
   read(offset: number, length: number): Buffer;
+  /** Bytes of the file. */
+  size: number;
 };
 
 const fileSource = (fd: number): Source => {
   const size = fstatSync(fd).size;
   return {
+    size,
     read(offset, length) {
       // a lying table length must not allocate gigabytes
       length = Math.max(0, Math.min(length, size - offset));
@@ -56,8 +59,28 @@ const fileSource = (fd: number): Source => {
 };
 
 const bufferSource = (data: Buffer): Source => ({
+  size: data.length,
   read: (offset, length) => data.subarray(offset, offset + length),
 });
+
+/**
+ * `source`, failing once more than a few times its size has been read. A
+ * valid file reads each directory and `name` table once; faces whose
+ * structures overlap read the same bytes over and over (a 140 KB
+ * collection took 26 s). Grows with the file: no font is too large.
+ */
+const readingAtMostAFewTimes = (source: Source): Source => {
+  let left = 4 * source.size + 65536;
+  return {
+    size: source.size,
+    read(offset, length) {
+      const bytes = source.read(offset, length);
+      left -= bytes.length;
+      if (left < 0) throw new Error('not a font file: its tables overlap');
+      return bytes;
+    },
+  };
+};
 
 const tag = (b: Buffer, offset: number) =>
   b.toString('latin1', offset, offset + 4);
@@ -156,8 +179,9 @@ const styleOf = (
   };
 };
 
-const describe = (source: Source, file: string): FontFaceInfo[] =>
-  faceOffsets(source).map((offset, index) => {
+const describe = (whole: Source, file: string): FontFaceInfo[] => {
+  const source = readingAtMostAFewTimes(whole);
+  return faceOffsets(source).map((offset, index) => {
     const tables = readDirectory(source, offset);
     const name = readTable(source, tables, 'name');
     return {
@@ -171,6 +195,7 @@ const describe = (source: Source, file: string): FontFaceInfo[] =>
       ),
     };
   });
+};
 
 /** Names and styles of the faces in a font file (partial reads only). */
 export const readFontInfo = (file: string): FontFaceInfo[] => {

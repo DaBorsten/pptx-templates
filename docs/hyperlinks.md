@@ -29,7 +29,8 @@ New external links may use `http`, `https`, `mailto` and `tel`. Any other
 target makes `write()` fail: `javascript:`, `file:`, UNC paths (`\\host\share`),
 relative paths and app protocols such as `ms-msdt:`. A click on such a link can
 start a program or send the user's Windows credentials to another host. Links
-already in a template are copied unchecked.
+already in a template are copied unchecked; `renderDeck` checks them with
+`untrustedTemplate: true` (see [untrusted input](./browser.md#untrusted-input)).
 
 Allow more schemes with `allowedLinkSchemes`. `'file'` also allows targets
 without a scheme:

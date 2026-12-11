@@ -13,6 +13,8 @@
  * `items.pop()` changes the caller's array (see docs/template-logic.md).
  */
 
+import { Limits, limitsOf } from '../limits';
+
 export type TemplateScope = {
   lookup(name: string): { found: boolean; value?: unknown };
 };
@@ -175,10 +177,21 @@ const MAX_STEPS = 1_000_000;
 /** Characters and list items one evaluate() may produce in total. */
 const MAX_OUTPUT = 20_000_000;
 
-type Budget = { steps: number; output: number };
+/** What evaluate() may still spend; shared by passing the same object. */
+export type ExpressionBudget = { steps: number; output: number };
 // Only set during a synchronous evaluate() and restored after it, so
 // concurrent Automizer instances never see each other's budget.
-let budget: Budget | undefined;
+let budget: ExpressionBudget | undefined;
+
+/**
+ * A budget for many evaluate() calls: a template's expressions each have
+ * MAX_STEPS and MAX_OUTPUT, but a loop runs them many times (200,000 FOR
+ * iterations of a 1M-character string took hours and gigabytes).
+ */
+export const newExpressionBudget = (limits?: Limits): ExpressionBudget => {
+  const max = limitsOf(limits);
+  return { steps: max.evaluationSteps, output: max.evaluationOutput };
+};
 
 /** A name read by an expression, plus the static property path after it. */
 export type ExpressionReference = {
@@ -227,6 +240,11 @@ export type EvaluateOptions = {
   strict?: boolean;
   /** Let `match`, `matchAll` and `search` compile a string to a RegExp. */
   allowStringPatterns?: boolean;
+  /**
+   * Spent by this call and every other call given the same object, on top
+   * of the limits of one call.
+   */
+  budget?: ExpressionBudget;
 };
 
 export class TemplateExpressionError extends Error {
@@ -279,8 +297,17 @@ export class TemplateExpression {
     scope: TemplateScope,
     options: EvaluateOptions | boolean = {},
   ): unknown {
+    const shared = typeof options === 'object' ? options.budget : undefined;
+    if (shared && (shared.steps < 0 || shared.output < 0)) {
+      this.fail(
+        'The template has used up its evaluation steps or output ' +
+          '(too many or too large loops); raise limits.evaluationSteps or ' +
+          'limits.evaluationOutput if you trust it',
+      );
+    }
     const outer = budget;
-    budget = { steps: MAX_STEPS, output: MAX_OUTPUT };
+    const own: ExpressionBudget = { steps: MAX_STEPS, output: MAX_OUTPUT };
+    budget = own;
     try {
       return this.evaluateNode(
         this.ast,
@@ -289,6 +316,10 @@ export class TemplateExpression {
       );
     } finally {
       budget = outer;
+      if (shared) {
+        shared.steps -= MAX_STEPS - own.steps;
+        shared.output -= MAX_OUTPUT - own.output;
+      }
     }
   }
 

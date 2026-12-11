@@ -1,11 +1,19 @@
 import { Buffer } from 'buffer';
 import { readFile } from '../../platform';
 import JSZip from 'jszip';
+import { limitsOf, loadZip } from '../limits';
+import {
+  assertSafeTemplate,
+  findTemplateRisks,
+  TemplateFinding,
+  UntrustedTemplateOptions,
+} from '../untrusted-template';
+import type { Limits } from '../limits';
 import ArchiveJszip from '../../helper/archive/archive-jszip';
 import Archive from '../../helper/archive/archive';
 import { XmlParseCache } from '../../helper/xml-parse-cache';
 import { PptPaths } from '../../helper/ppt-paths';
-import { removeUnreachableParts } from './prune';
+import { removeUnreachableParts, retargetSlideLinks } from './prune';
 import { generatePptx } from './zip-writer';
 import { readText } from './zip-text';
 import type {
@@ -26,6 +34,14 @@ export type RenderDeckOptions = RenderTemplateOptions & {
    * slide of the deck, in its order.
    */
   slides?: number[];
+  /**
+   * The template comes from an untrusted source (an upload): reject it if
+   * it holds macros, ActiveX, OLE objects, linked files, external links
+   * with a scheme not allowed, or actions that start programs. `true`
+   * checks for all of them; `{ allow: ['oleObjects', …] }` keeps the kinds
+   * listed. Without it, everything in the template is kept as it is.
+   */
+  untrustedTemplate?: boolean | UntrustedTemplateOptions;
 };
 
 const toBuffer = (pptx: Buffer | Uint8Array | ArrayBuffer): Buffer =>
@@ -72,6 +88,7 @@ async function buildDeck(
   } = await import('../../index');
   const pres = new Automizer({
     removeExistingSlides: true,
+    limits: renderOptions.limits,
     // the template's own slides leave the archive in removeUnreachableParts
     verbosity: 0,
   })
@@ -118,6 +135,11 @@ async function buildDeck(
 
   try {
     const zip = await pres.getJSZip();
+    await retargetSlideLinks(
+      zip,
+      loaded,
+      slides.map((s) => s.number),
+    );
     await removeUnreachableParts(zip);
     // HIDE-SLIDE has been applied
     await stripHideSlideTagsInDeck(zip, renderOptions);
@@ -155,11 +177,33 @@ const usesFlow = async (zip: JSZip, number: number): Promise<boolean> => {
   const xml = await readText(zip, PptPaths.slide(number));
   if (!xml) return false;
   // Runs joined: a tag can be split across several a:t
-  const text = [...xml.matchAll(/<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>/g)]
+  const text = [...xml.matchAll(/<a:t(?:\s[^<>]*)?>([^<]*)<\/a:t>/g)]
     .map((m) => m[1])
     .join('');
   return /flow\s*\(/.test(text);
 };
+
+/**
+ * What `renderDeck` with `untrustedTemplate` would reject in a template:
+ * macros, ActiveX, OLE objects, linked files, links with a scheme not
+ * allowed, program actions, a DTD; the kinds in `allow` left out. An empty
+ * list: the template is safe to render with these options. Throws for a
+ * template above `limits`.
+ *
+ * @param pptx Path to a .pptx file or its contents.
+ */
+export const checkTemplate = async (
+  pptx: string | Buffer | Uint8Array | ArrayBuffer,
+  options: UntrustedTemplateOptions & {
+    allowedLinkSchemes?: string[];
+    limits?: Limits;
+  } = {},
+): Promise<TemplateFinding[]> =>
+  findTemplateRisks(
+    await loadZip(await loadContent(pptx), options.limits),
+    options,
+    options.allowedLinkSchemes,
+  );
 
 /**
  * How many slides the `flow()` lists of one template slide need with this
@@ -177,7 +221,7 @@ export const countFlowPages = async (
 ): Promise<number> => {
   const content = await loadContent(pptx);
   return flowPagesOf(
-    openCountDeck(content, await JSZip.loadAsync(content)),
+    openCountDeck(content, await loadZip(content, options.limits)),
     slide,
     data,
     options,
@@ -260,9 +304,16 @@ export const renderDeck = async (
   data: TemplateData,
   options: RenderDeckOptions = {},
 ): Promise<Buffer> => {
-  const { slides, ...renderOptions } = options;
+  const { slides, untrustedTemplate, ...renderOptions } = options;
   const content = await loadContent(pptx);
-  const zip = await JSZip.loadAsync(content);
+  const zip = await loadZip(content, renderOptions.limits);
+  if (untrustedTemplate) {
+    await assertSafeTemplate(
+      zip,
+      untrustedTemplate === true ? {} : untrustedTemplate,
+      renderOptions.allowedLinkSchemes,
+    );
+  }
   const deck = openCountDeck(content, zip);
   return buildDeck(
     content,
@@ -314,6 +365,14 @@ export const renderDeck = async (
             })
           : 1;
         const pages = renderOptions.flowPage === undefined ? counted : 1;
+        // data with a huge list would make a deck of as many slides
+        const { flowPages } = limitsOf(renderOptions.limits);
+        if (pages > flowPages) {
+          throw new Error(
+            `slide ${number}: flow() needs ${pages} slides, more than ` +
+              `limits.flowPages (${flowPages}) allows`,
+          );
+        }
         for (let page = 0; page < pages; page++) {
           if (perPage && (await hidden(page, counted))) continue;
           result.push({

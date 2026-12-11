@@ -7,6 +7,7 @@ import {
 } from '../shape-geometry/types';
 import type { FlowCache, FlowPlan, FlowShown } from '../text-flow/flow';
 import type { FontSource } from '../text-flow/fonts';
+import type { Limits } from '../limits';
 
 /** Values (and functions) the expressions in template tags can reference. */
 export type TemplateData = Record<string, unknown>;
@@ -38,6 +39,13 @@ export type RenderTemplateOptions = {
    * Default: none
    */
   allowedLinkSchemes?: string[];
+  /**
+   * How much a template may cost (zip sizes, evaluation steps and output
+   * of a deck, flow() copies); see `Limits`. Each limit can be raised,
+   * `Infinity` turns it off. The slides of one deck share the first
+   * render's evaluation limits.
+   */
+  limits?: Limits;
   /**
    * Extra names (helpers, constants) for expressions, looked up after `data`,
    * so `data` can shadow them.
@@ -190,5 +198,5 @@ export type TemplateCommand = {
 
 export type ListTemplateCommandsOptions = Pick<
   RenderTemplateOptions,
-  'openingTag' | 'closingTag' | 'cmdDelimiter'
+  'openingTag' | 'closingTag' | 'cmdDelimiter' | 'limits'
 >;

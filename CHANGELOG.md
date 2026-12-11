@@ -6,6 +6,49 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+### Security
+
+- `renderDeck` option `untrustedTemplate`: rejects a template with macros,
+  ActiveX, OLE objects on slides, an attached template, linked files
+  (pictures, OLE objects, chart workbooks on UNC paths leak Windows
+  credentials when the deck is opened), links with a scheme not allowed,
+  actions that start programs or a DTD, naming all it found. `true` checks
+  for all; `{ allow: ['oleObjects', …] }` keeps the kinds listed. Without
+  it, all of this passed into the output unchanged. `checkTemplate(pptx,
+  options)` lists the findings without rendering. See docs/browser.md,
+  "Untrusted input".
+- Option `limits` (`renderDeck`, `renderTemplate`, `countFlowPages`,
+  `isSlideHidden`, `lintTemplate`, `listTemplateCommands`, `Automizer`):
+  how large a template may be and how much its expressions may compute.
+  Defaults (`DEFAULT_LIMITS`): 16 MB per XML part, 64 MB of XML, 4 GB in
+  all, 100,000 zip entries, 50 million evaluation steps and 100 million
+  characters per deck, 1000 `flow()` copies of a slide. Each can be
+  raised, `Infinity` turns it off. A template above them is refused by
+  its zip headers before anything is inflated (30 MB of XML deflated to
+  74 KB took 5.5 GB once parsed); a loop of 200,000 iterations producing
+  1 MB each, within the old limits of one expression, ran for hours.
+- In the browser, a part that inflates past the size its zip header gives
+  is stopped while inflating, not after; `lintTemplate` and
+  `listTemplateCommands` read parts the same bounded way in Node too.
+- A number in `{{LINK}}` or in an HTML `href` links to that slide of the
+  output, as documented; a number the output has no slide for fails the
+  render. Jump links of the template go to the first copy of their slide,
+  or are removed with it. Both linked the template's slide part: that
+  slide came into the file unrendered, also when `slides` left it out.
+- Quadratic regular expressions on slide and notes text (`flow()` and
+  `HIDE-SLIDE` detection) are linear: 30 KB of template took 4 seconds.
+- Font files: a collection whose faces share or overlap their tables is
+  refused once it has read more than a few times its size (a 140 KB font
+  blocked for 26 seconds). Valid fonts of any size read as before.
+- In the browser, renders running at the same time no longer pass their
+  `allowedLinkSchemes` to each other, and none stay set after they end.
+- `IMAGE` takes `width`, `height` and `rotation` as numbers or numeric
+  text and refuses other values, which wrote `NaN` into the slide. The
+  picture's type comes from its bytes when the data URL or `extension`
+  names another; bytes that are no PNG, JPEG or GIF are refused. HTML font
+  sizes stay within 1 to 4000 pt. A DTD in a template part is dropped when
+  it is written.
+
 ## [0.5.2] - 2026-12-11
 
 ### Fixed

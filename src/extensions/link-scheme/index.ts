@@ -16,7 +16,11 @@ export const runWithLinkSchemes = <T>(
   fn: () => T,
 ): T =>
   schemes?.length
-    ? extraSchemes.run([...(extraSchemes.getStore() ?? []), ...schemes], fn)
+    ? extraSchemes.run(
+        // without repeats: the browser compares the values of runs
+        [...new Set([...(extraSchemes.getStore() ?? []), ...schemes])],
+        fn,
+      )
     : fn();
 
 /**
