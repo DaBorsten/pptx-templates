@@ -30,6 +30,7 @@ import { ILayout } from './interfaces/ilayout';
 import path from 'path';
 import * as fs from './platform';
 import { XmlHelper } from './helper/xml-helper';
+import { PptPaths } from './helper/ppt-paths';
 import ModifyPresentationHelper from './helper/modify-presentation-helper';
 import { ContentTracker } from './helper/content-tracker';
 import JSZip from 'jszip';
@@ -37,7 +38,6 @@ import { ISlide } from './interfaces/islide';
 import { IMaster } from './interfaces/imaster';
 import { ContentTypeExtension, ContentTypeMap } from './enums/content-type-map';
 import { AutomizerError, OutputError, TemplateNotFoundError } from './errors';
-import slugify from 'slugify';
 
 /**
  * Valid media file extensions based on ContentTypeMap.
@@ -762,24 +762,19 @@ export default class Automizer implements IPresentationProps {
    * Write all media files to archive.
    */
   public async writeMediaFiles(): Promise<void> {
-    const mediaDir = 'ppt/media/';
     for (const file of this.rootTemplate.mediaFiles) {
       const data = getMediaBuffer(file, fs.readFileSync);
-      let archiveFilename = file.file;
-      if (file.prefix) {
-        archiveFilename = file.prefix + file.file;
-      }
 
-      archiveFilename = slugify(archiveFilename);
+      const target = PptPaths.loadedMedia(file);
 
       // a silent overwrite would swap the picture on other slides
-      if (this.rootTemplate.archive.fileExists(mediaDir + archiveFilename)) {
+      if (this.rootTemplate.archive.fileExists(target)) {
         throw new AutomizerError(
-          `Can't load media: ${mediaDir}${archiveFilename} already exists in the output; pass a prefix to loadMedia()/loadMediaBuffer().`,
+          `Can't load media: ${target} already exists in the output; pass a prefix to loadMedia()/loadMediaBuffer().`,
         );
       }
 
-      await this.rootTemplate.archive.write(mediaDir + archiveFilename, data);
+      await this.rootTemplate.archive.write(target, data);
       await XmlHelper.appendImageExtensionToContentType(
         this.rootTemplate.archive,
         file.extension,

@@ -29,6 +29,11 @@ export class Diagram extends Shape implements IShapeAction {
   relTypeLayout: string;
   relTypeQuickStyle: string;
   relTypeDrawing: string;
+  /**
+   * The drawing part is a cached rendering of the diagram (PowerPoint 2010
+   * and later). Diagrams written by older versions or other tools lack it.
+   */
+  hasDrawing: boolean;
   callbacks: ShapeModificationCallback[];
   createdRids: Record<string, string> = {};
 
@@ -126,11 +131,13 @@ export class Diagram extends Shape implements IShapeAction {
     );
 
     // drawing xml will be copied, but it has no explicit relation attribute in slide.xml
-    await this.appendToSlideRels(
-      this.relTypeDrawing,
-      `../diagrams/drawing${this.targetNumber}.xml`,
-    );
-    await this.updateDrawingRelId();
+    if (this.hasDrawing) {
+      await this.appendToSlideRels(
+        this.relTypeDrawing,
+        `../diagrams/drawing${this.targetNumber}.xml`,
+      );
+      await this.updateDrawingRelId();
+    }
   }
 
   /** The data part names its drawing by a slide rel id: the new one. */
@@ -218,7 +225,9 @@ export class Diagram extends Shape implements IShapeAction {
 
   async copyFiles(): Promise<void> {
     const sources = await this.sourceParts();
+    this.hasDrawing = this.sourceArchive.fileExists(sources.drawing);
     for (const part of PARTS) {
+      if (part === 'drawing' && !this.hasDrawing) continue;
       const target = `ppt/diagrams/${part}${this.targetNumber}.xml`;
       await FileHelper.zipCopy(
         this.sourceArchive,
@@ -288,7 +297,9 @@ export class Diagram extends Shape implements IShapeAction {
     await this.appendColorsToContentType();
     await this.appendLyoutToContentType();
     await this.appendQuickStyleToContentType();
-    await this.appendDrawingToContentType();
+    if (this.hasDrawing) {
+      await this.appendDrawingToContentType();
+    }
   }
 
   async appendToSlideRels(type: string, target: string): Promise<XmlElement> {

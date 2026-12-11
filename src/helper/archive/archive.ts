@@ -32,8 +32,13 @@ export default class Archive {
    */
   parseCache = new XmlParseCache();
 
+  /**
+   * Parses an XML part. A leading byte order mark (written by some .NET
+   * based tools and in some of PowerPoint's built-in themes) is dropped:
+   * xmldom does not accept anything before the XML declaration (#164).
+   */
   parseXml(xmlString: string): XmlDocument {
-    return this.parseCache.parse(xmlString);
+    return this.parseCache.parse(xmlString.replace(/^﻿/, ''));
   }
 
   serializeXml(xml: XmlDocument | Node) {

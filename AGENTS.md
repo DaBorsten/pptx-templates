@@ -110,6 +110,19 @@ tools/               ai-instructor, fork (upstream sync), validate-pptx, render-
 - **Part paths** come from `helper/ppt-paths.ts` (`PptPaths.slide(n)`, …). Don't
   build `ppt/...` strings inline. Slide/master/layout numbers are 1-based and
   file-name-driven.
+- **Part numbers come from `incrementCounter()`**, never from a count: root
+  templates have gaps (`removeExistingSlides`, `removeMaster()`, `media<n>`
+  next to `image<n>`). `CountHelper` continues above the highest number in
+  use; a new kind of numbered part needs its name pattern in
+  `CountHelper.getHighestPartNumber()`. Test on a re-loaded output (run 1's
+  output as run 2's root).
+- **A copied slide must not keep a relationship to a part nobody copied.**
+  Every internal relationship in its rels needs a shape class whose
+  `getAllOnSlide()` copies the target. Test with default options:
+  `assertRelatedContents` copies leftovers and hides the gap.
+- **An added element brings every relationship it refers to** (picture fill,
+  picture bullets, hyperlinks), from the template the element comes from
+  (`info.sourceArchive`). Dropping the tag via `unsupportedTags` is no fix.
 - **Relationship IDs**: new rels are `rId<max+1>-created`
   (`XmlHelper.getNextRelId`). Cleanup depends on this.
 - **No module-level state**: concurrent `Automizer` instances are supported
