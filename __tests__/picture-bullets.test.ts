@@ -133,7 +133,7 @@ const pictureBullets = async (outputFile: string, part: string) => {
     const rel = rels
       .elements('Relationship')
       .find((rel) => rel.getAttribute('Id') === rId);
-    const media = zip.file(rel?.getAttribute('Target').replace('../', 'ppt/'));
+    const media = zip.file(rel?.getAttribute('Target').replace(/^\.\.\//, 'ppt/'));
     bullets.push({
       type: rel?.getAttribute('Type'),
       isBulletImage: !!media && PNG.equals(await media.async('nodebuffer')),

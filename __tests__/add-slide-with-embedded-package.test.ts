@@ -97,7 +97,7 @@ const embeddedWorkbook = async (output: string, slideNumber: number) => {
     (rel) => rel.getAttribute('Type') === PACKAGE_REL,
   );
   const target = packageRels[0]?.getAttribute('Target');
-  const partName = target?.replace('..', '/ppt');
+  const partName = target?.replace(/^\.\./, '/ppt');
 
   const zip = await JSZip.loadAsync(fs.readFileSync(`${outputDir}/${output}`));
   const part = partName && zip.file(partName.substring(1));

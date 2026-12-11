@@ -126,8 +126,8 @@ test.each([
     const zip = await JSZip.loadAsync(
       fs.readFileSync(`${outputDir}/${output}`),
     );
-    const model = targets.rId90.replace('../', 'ppt/');
-    const ink = targets.rId91.replace('../', 'ppt/');
+    const model = targets.rId90.replace(/^\.\.\//, 'ppt/');
+    const ink = targets.rId91.replace(/^\.\.\//, 'ppt/');
     expect(await zip.file(model).async('string')).toBe('model');
     expect(await zip.file(ink).async('string')).toBe('<inkAction/>');
 
