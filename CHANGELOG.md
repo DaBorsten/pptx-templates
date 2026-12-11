@@ -6,6 +6,16 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
+### Changed
+
+- Breaking: templates above the new default `limits` are refused (raise
+  them or set them to `Infinity` for trusted templates); slide numbers in
+  `{{LINK}}` and HTML links go to the output slide and fail when it does
+  not exist; `IMAGE` refuses sizes and rotations that are not numbers and
+  data that is no picture. Details under Security.
+
 ### Security
 
 - `renderDeck` option `untrustedTemplate`: rejects a template with macros,
@@ -721,7 +731,8 @@ for that history.
   into one `.png` part. The fallback now gets the same placeholder PNG that
   pptxgenjs 3.12 wrote.
 
-[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.4.0...v0.5.0
