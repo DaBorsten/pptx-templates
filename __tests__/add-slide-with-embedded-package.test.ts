@@ -148,10 +148,10 @@ test.each([
     const workbook = await embeddedWorkbook(output, 2);
     expect(workbook.packageRels).toBe(1);
     expect(workbook.layoutRels).toBe(1);
-    expect(workbook.target).toBe('../embeddings/oleObject1.xlsx');
+    expect(workbook.target).toBe('../embeddings/Microsoft_Excel_Worksheet1.xlsx');
     expect(workbook.content).toBe('workbook');
     expect(workbook.contentTypes).toEqual([SHEET]);
-    expect(workbook.embeddings).toEqual(['ppt/embeddings/oleObject1.xlsx']);
+    expect(workbook.embeddings).toEqual(['ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx']);
 
     // The frame on the slide refers to the relation of the copied workbook
     (await expectXml(output, 'ppt/slides/slide2.xml')).toHaveAttribute(
@@ -174,10 +174,10 @@ test('embedded Excel objects of two slides are copied as two parts', async () =>
     .write(output);
 
   expect((await embeddedWorkbook(output, 2)).target).toBe(
-    '../embeddings/oleObject1.xlsx',
+    '../embeddings/Microsoft_Excel_Worksheet1.xlsx',
   );
   const second = await embeddedWorkbook(output, 3);
-  expect(second.target).toBe('../embeddings/oleObject2.xlsx');
+  expect(second.target).toBe('../embeddings/Microsoft_Excel_Worksheet2.xlsx');
   expect(second.content).toBe('workbook');
   expect(second.contentTypes).toEqual([SHEET]);
 });

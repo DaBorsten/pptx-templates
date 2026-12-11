@@ -6,6 +6,17 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+### Fixed
+
+- Merged 17 bug fixes from upstream pptx-automizer: new slides, masters,
+  layouts, themes, charts, images, diagrams and OLE objects are numbered
+  above the highest number in use, so a reloaded output deck keeps its
+  parts; XML parts starting with a byte order mark load; SmartArt without a
+  drawing part copies; pictures are resolved by relationship type; linked
+  pictures and OLE objects are skipped when copying a slide; picture bullets
+  survive on imported slides, layouts and masters; `assertRelatedContents`
+  copies only what is missing and reports what it cannot copy.
+
 ## [0.5.1] - 2026-12-10
 
 ### Added
