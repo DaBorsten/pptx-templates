@@ -2,12 +2,21 @@ import IArchive from '../interfaces/iarchive';
 
 import { ICounter } from '../interfaces/icounter';
 import { RootPresTemplate } from '../interfaces/root-pres-template';
+import { PptPaths } from './ppt-paths';
 import { XmlHelper } from './xml-helper';
 
 export class CountHelper implements ICounter {
   template: RootPresTemplate;
   name: string;
   count: number;
+
+  /**
+   * Number of the part created last, or the highest number in use when the
+   * counter was set (see `getHighestPartNumber()`). Unlike `count`, it never
+   * goes down: `CountHelper.decrement()` lowers the count after parts have
+   * been removed, but a number below the highest one may still be taken.
+   */
+  private lastNumber = 0;
 
   constructor(name: string, template: RootPresTemplate) {
     this.name = name;
@@ -43,13 +52,22 @@ export class CountHelper implements ICounter {
     return counter;
   }
 
+  /**
+   * Increments the counter and returns the number for the next part.
+   */
   _increment(): number {
     this.count++;
-    return this.count;
+    this.lastNumber++;
+    return this.lastNumber;
   }
 
   async set(): Promise<void> {
     this.count = await this.calculateCount(this.template.archive);
+
+    const highestNumber = await this.getHighestPartNumber(
+      this.template.archive,
+    );
+    this.lastNumber = Math.max(this.count, highestNumber);
   }
 
   get(): number {
@@ -80,23 +98,97 @@ export class CountHelper implements ICounter {
   }
 
   /**
-   * New slides are numbered after this count. The highest slide<n>.xml
-   * counts as well: a deck written by pptx-templates (removeExistingSlides +
-   * cleanup) starts at slide4.xml or higher, and a new slide numbered after
-   * the slide list would overwrite one of its slides.
+   * Highest number in the names of the parts this counter is used to name.
+   *
+   * New parts are numbered after the counter, but the number of existing
+   * parts is not necessarily the highest number in use: the numbering can
+   * have gaps (e.g. in an output of automizer used as root template), or
+   * a part is not counted at all (`media<n>` files, theme overrides of
+   * charts). A new part would then overwrite an existing part that is
+   * still in use. Numbering continues above the highest number instead.
+   *
+   * This holds for every counter that names parts: slides written with
+   * `removeExistingSlides` start above 1, and `removeMaster()` leaves gaps
+   * in the numbering of masters and layouts.
    */
+  private getHighestPartNumber(presentation: IArchive): Promise<number> {
+    switch (this.name) {
+      case 'slides':
+        // A notesSlide is named after the slide it is copied with, see
+        // SlideNotesCopier.
+        return CountHelper.getHighestNumber(presentation, [
+          [PptPaths.slidesDir, /^slide(\d+)\.xml$/i],
+          [PptPaths.notesSlidesDir, /^notesSlide(\d+)\.xml$/i],
+        ]);
+      case 'masters':
+        return CountHelper.getHighestNumber(presentation, [
+          [PptPaths.slideMastersDir, /^slideMaster(\d+)\.xml$/i],
+        ]);
+      case 'layouts':
+        return CountHelper.getHighestNumber(presentation, [
+          [PptPaths.slideLayoutsDir, /^slideLayout(\d+)\.xml$/i],
+        ]);
+      case 'themes':
+        return CountHelper.getHighestNumber(presentation, [
+          [PptPaths.themeDir, /^theme(\d+)\.xml$/i],
+        ]);
+      case 'charts':
+        // One number names a chart and all parts copied along with it,
+        // see Chart.copyFiles() and Chart.copyChartStyleFiles().
+        return CountHelper.getHighestNumber(presentation, [
+          [PptPaths.chartsDir, /^(?:chart|chartEx|colors|style)(\d+)\.xml$/i],
+          [PptPaths.drawingsDir, /^drawing(\d+)\.xml$/i],
+          [PptPaths.themeDir, /^themeOverride(\d+)\.xml$/i],
+          [PptPaths.embeddingsDir, /-created-(\d+)\.[^.]+$/i],
+          [PptPaths.mediaDir, /-chart-(\d+)\.[^.]+$/i],
+        ]);
+      case 'images':
+        return CountHelper.getHighestNumber(presentation, [
+          [PptPaths.mediaDir, /^(?:image|media)(\d+)\.[^.]+$/i],
+        ]);
+      case 'diagrams':
+        return CountHelper.getHighestNumber(presentation, [
+          [
+            PptPaths.diagramsDir,
+            /^(?:data|colors|layout|quickStyle|drawing)(\d+)\.xml$/i,
+          ],
+        ]);
+      case 'oleObjects':
+        return CountHelper.getHighestNumber(presentation, [
+          [PptPaths.embeddingsDir, /^oleObject(\d+)\.[^.]+$/i],
+        ]);
+    }
+
+    return Promise.resolve(0);
+  }
+
+  /**
+   * Highest number captured by one of the file name patterns in its
+   * folder, 0 if no file matches.
+   */
+  private static async getHighestNumber(
+    presentation: IArchive,
+    patterns: [string, RegExp][],
+  ): Promise<number> {
+    let highest = 0;
+    for (const [folder, pattern] of patterns) {
+      const files = await presentation.folder(folder);
+      for (const file of files) {
+        const match = file.relativePath.match(pattern);
+        if (match) {
+          highest = Math.max(highest, Number(match[1]));
+        }
+      }
+    }
+    return highest;
+  }
+
   private static async countSlides(presentation: IArchive): Promise<number> {
     const presentationXml = await XmlHelper.getXmlFromArchive(
       presentation,
       'ppt/presentation.xml',
     );
-    const listed = presentationXml.getElementsByTagName('p:sldId').length;
-    const files = await presentation.folder('ppt/slides');
-    const highest = files.reduce((max, file) => {
-      const match = /^slide(\d+)\.xml$/.exec(file.relativePath);
-      return match ? Math.max(max, Number(match[1])) : max;
-    }, 0);
-    return Math.max(listed, highest);
+    return presentationXml.getElementsByTagName('p:sldId').length;
   }
 
   private static async countMasters(presentation: IArchive): Promise<number> {
@@ -144,30 +236,11 @@ export class CountHelper implements ICounter {
     );
   }
 
-  /**
-   * The chart counter numbers chart<n>.xml, chartEx<n>.xml and their
-   * style<n>/colors<n> parts alike. chartEx parts (waterfall, sunburst, …)
-   * count as well, and so does the highest number taken in ppt/charts:
-   * otherwise a copied chart overwrites a chart of the deck.
-   */
   private static async countCharts(presentation: IArchive): Promise<number> {
-    const overrides =
-      (await CountHelper.countContentTypeOverrides(
-        presentation,
-        'application/vnd.openxmlformats-officedocument.drawingml.chart+xml',
-      )) +
-      (await CountHelper.countContentTypeOverrides(
-        presentation,
-        'application/vnd.ms-office.chartex+xml',
-      ));
-    const files = await presentation.folder('ppt/charts');
-    const highest = files.reduce((max, file) => {
-      const match = /^(?:chart|chartEx|style|colors)(\d+)\.xml$/.exec(
-        file.relativePath,
-      );
-      return match ? Math.max(max, Number(match[1])) : max;
-    }, 0);
-    return Math.max(overrides, highest);
+    return CountHelper.countContentTypeOverrides(
+      presentation,
+      'application/vnd.openxmlformats-officedocument.drawingml.chart+xml',
+    );
   }
 
   private static async countOleObjects(

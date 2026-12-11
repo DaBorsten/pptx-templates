@@ -12,10 +12,18 @@ import { IShapeAction } from '../interfaces/ishape-action';
 import { RootPresTemplate } from '../interfaces/root-pres-template';
 import path from 'path';
 
+const REL_TYPE_OLE_OBJECT =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject';
+
 export class OLEObject extends Shape implements IShapeAction {
   /** The copied embedding, e.g. ppt/embeddings/oleObject2.bin. */
   private embeddingFile: string;
   private embeddingContentType: string;
+  /**
+   * Type of the source relationship (`oleObject` or `package`); a
+   * relationship created for the copied object keeps it.
+   */
+  private sourceRelType = REL_TYPE_OLE_OBJECT;
 
   constructor(
     shape: ImportedElement,
@@ -138,6 +146,7 @@ export class OLEObject extends Shape implements IShapeAction {
     }
 
     const sourceFilePath = PptPaths.embedding(oleObject.file.split('/').pop());
+    this.sourceRelType = oleObject.type || REL_TYPE_OLE_OBJECT;
 
     this.createdRid = await XmlRelationshipHelper.getNextRelId(
       this.targetArchive,
@@ -218,10 +227,7 @@ export class OLEObject extends Shape implements IShapeAction {
     if (!relationshipUpdated) {
       const newRel = relXml.createElement('Relationship');
       newRel.setAttribute('Id', this.createdRid);
-      newRel.setAttribute(
-        'Type',
-        'http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject',
-      );
+      newRel.setAttribute('Type', this.sourceRelType);
       newRel.setAttribute('Target', XmlHelper.sanitizeAttr(newTarget));
       relXml.documentElement.appendChild(newRel);
     }
@@ -270,12 +276,16 @@ export class OLEObject extends Shape implements IShapeAction {
       '.xls': 'application/vnd.ms-excel',
       '.xlsx':
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
+      '.xlsb': 'application/vnd.ms-excel.sheet.binary.macroEnabled.12',
       '.doc': 'application/msword',
       '.docx':
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      '.docm': 'application/vnd.ms-word.document.macroEnabled.12',
       '.ppt': 'application/vnd.ms-powerpoint',
       '.pptx':
         'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      '.pptm': 'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
     };
     return (
       contentTypes[fileExtension.toLowerCase()] ||
