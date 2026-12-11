@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 import { readFileSync } from '../../platform';
-import JSZip from 'jszip';
+import { loadZip } from '../limits';
+import { readText } from '../template-render/zip-text';
 import { DOMParser } from '@xmldom/xmldom';
 import { XmlDocument, XmlElement } from '../../types/xml-types';
 import {
@@ -1090,7 +1091,7 @@ const runLinter = async (
   usage?: UsageSink,
 ): Promise<TemplateLinter> => {
   const content = typeof pptx === 'string' ? readFileSync(pptx) : pptx;
-  const zip = await JSZip.loadAsync(content);
+  const zip = await loadZip(content, options.limits);
   const linter = new TemplateLinter(options, usage);
 
   const slides = Object.keys(zip.files)
@@ -1109,7 +1110,7 @@ const runLinter = async (
       /slides\/(slide\d+\.xml)$/,
       'slides/_rels/$1.rels',
     );
-    const rels = await zip.file(relsPath)?.async('string');
+    const rels = await readText(zip, relsPath);
     if (!rels) continue;
     descendants(parseXml(rels), 'Relationship').forEach((rel) => {
       if (rel.getAttribute('TargetMode') === 'External') return;
@@ -1121,18 +1122,14 @@ const runLinter = async (
   }
 
   for (const { name, slide } of slides) {
-    linter.lintSlide(
-      name,
-      slide,
-      parseXml(await zip.file(name).async('string')),
-    );
+    linter.lintSlide(name, slide, parseXml(await readText(zip, name)));
   }
 
   const others = Object.keys(zip.files)
     .filter((name) => OTHER_PARTS.some((p) => p.pattern.test(name)))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   for (const name of others) {
-    const doc = parseXml(await zip.file(name).async('string'));
+    const doc = parseXml(await readText(zip, name));
     if (/^ppt\/notesSlides\//.test(name)) {
       linter.lintNotes(name, slideOfPart.get(name), doc);
       continue;

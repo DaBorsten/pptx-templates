@@ -157,34 +157,47 @@ export type AsyncContext<T> = {
 };
 
 /**
- * The browser has no AsyncLocalStorage. The value is set while `fn` runs
- * and, when `fn` returns a promise, until it settles. Calls that overlap in
- * time (two Automizer instances rendering at once) may see each other's
- * value; one at a time, the result is the same as in Node.
+ * The browser has no AsyncLocalStorage, so it cannot tell which async run
+ * a continuation belongs to. A value is seen while `fn` runs synchronously
+ * (nested calls see the innermost) and, when `fn` returns a promise, until
+ * it settles, but only while no other run with a different value is
+ * pending: runs that overlap in time (two Automizer instances rendering at
+ * once) see none, instead of each other's. For link schemes that means
+ * the defaults only, for the logger the console.
  */
 export const createAsyncContext = <T>(): AsyncContext<T> => {
-  let current: T | undefined;
+  // runs on the call stack now: nested properly
+  const sync: T[] = [];
+  // runs whose promise has not settled
+  const pending: T[] = [];
+  const same = (a: T, b: T): boolean =>
+    a === b ||
+    (Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((x, i) => x === b[i]));
   return {
-    getStore: () => current,
+    getStore() {
+      if (sync.length) return sync[sync.length - 1];
+      const [first] = pending;
+      return pending.every((store) => same(store, first)) ? first : undefined;
+    },
     run<R>(store: T, fn: () => R): R {
-      const previous = current;
-      current = store;
+      sync.push(store);
       let result: R;
       try {
         result = fn();
-      } catch (error) {
-        current = previous;
-        throw error;
+      } finally {
+        sync.pop();
       }
       const then = (result as { then?: unknown })?.then;
-      if (typeof then !== 'function') {
-        current = previous;
-        return result;
-      }
-      const restore = () => {
-        if (current === store) current = previous;
+      if (typeof then !== 'function') return result;
+      pending.push(store);
+      const done = () => {
+        const i = pending.indexOf(store);
+        if (i >= 0) pending.splice(i, 1);
       };
-      (result as PromiseLike<unknown>).then(restore, restore);
+      (result as PromiseLike<unknown>).then(done, done);
       return result;
     },
   };

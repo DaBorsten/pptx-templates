@@ -44,6 +44,15 @@ export class XmlParseCache {
       xmlString,
       'application/xml',
     ) as unknown as XmlDocument;
+    // OOXML allows no DTD: PowerPoint refuses a part that keeps one
+    const doc = parsed as unknown as {
+      doctype?: unknown;
+      removeChild(child: unknown): void;
+    };
+    if (doc.doctype) {
+      doc.removeChild(doc.doctype);
+      doc.doctype = null; // xmldom keeps the reference
+    }
     if (!known && xmlString.length <= XmlParseCache.MAX_TEXT) {
       this.remember(xmlString, parsed);
     }

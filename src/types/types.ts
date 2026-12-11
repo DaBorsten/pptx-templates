@@ -9,6 +9,7 @@ import {
   XmlElement,
 } from './xml-types';
 import IArchive, { ArchiveMode } from '../interfaces/iarchive';
+import type { Limits } from '../extensions/limits';
 import { ContentTypeExtension } from '../enums/content-type-map';
 import type PptxGenJS from '../vendor/pptxgenjs';
 import { ILogger, Verbosity } from '../helper/logger';
@@ -183,6 +184,11 @@ export type AutomizerParams = {
    * template are copied unchecked.
    */
   allowedLinkSchemes?: string[];
+  /**
+   * How large a loaded template may be (zip bombs); see `Limits`. Each
+   * limit can be raised, `Infinity` turns it off.
+   */
+  limits?: Limits;
 };
 export type StatusTracker = {
   current: number;
@@ -310,6 +316,7 @@ export type ArchiveParams = {
   // Set this to true to run TextDecoder.decode before parsing XML.
   // This will e.g. remove BOM and prevent errors.
   decodeText?: boolean;
+  limits?: Limits;
 };
 export type ImportElement = {
   presName: string;

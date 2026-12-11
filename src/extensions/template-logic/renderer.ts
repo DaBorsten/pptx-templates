@@ -11,6 +11,8 @@ import { HtmlToMultiTextHelper } from '../../helper/html-to-multitext-helper';
 import { RenderTemplateOptions, TemplateData } from './types';
 import {
   EvaluateOptions,
+  ExpressionBudget,
+  newExpressionBudget,
   parseStatements,
   TemplateExpression,
   TemplateScope,
@@ -44,6 +46,8 @@ export type RenderContext = {
    * or placed. Pictures do not change where the text goes.
    */
   countOnly?: boolean;
+  /** Shared by the renders of one deck; without it, one per renderer. */
+  budget?: ExpressionBudget;
 };
 
 /**
@@ -297,6 +301,7 @@ export class TemplateRenderer {
     this.evaluation = {
       strict: options.strict ?? false,
       allowStringPatterns: options.allowStringPatterns ?? false,
+      budget: context.budget ?? newExpressionBudget(options.limits),
     };
     // Built-in helpers; additionalJsContext and data can shadow them.
     // eslint-disable-next-line @typescript-eslint/no-this-alias

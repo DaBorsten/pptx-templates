@@ -147,6 +147,7 @@ export default class Automizer implements IPresentationProps {
         params?.archiveType?.cleanupWorkDir ??
         (params?.archiveType?.workDir ? undefined : true),
       decodeText: params?.archiveType?.decodeText,
+      limits: params?.limits,
     };
 
     this.timer = Date.now();

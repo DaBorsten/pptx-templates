@@ -137,7 +137,8 @@ test('a part whose header gives more than MAX_PART_SIZE is refused before inflat
     .generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
   // JSZip reads 2 ** 32 - 2 as -2
   const forged = withFalseSize(content, 2 ** 30 + 1);
-  const tooLarge = /more than the 1073741824 bytes a part may have/;
+  // refused by the part's own limit or, earlier, by assertZipLimits
+  const tooLarge = /bytes.*zip bomb/;
 
   for (const size of [2 ** 30 + 1, 2 ** 32 - 2]) {
     const archive = new ArchiveJszip(withFalseSize(content, size), {

@@ -1,6 +1,8 @@
 import { posix } from 'path';
 import JSZip from 'jszip';
 import { readText } from './zip-text';
+import { PptPaths } from '../../helper/ppt-paths';
+import { escapeRegExp } from '../regexp-escape';
 
 /**
  * The cleanup of renderDeck: removes every part of the package that no
@@ -54,6 +56,114 @@ export const removeUnreachableParts = async (zip: JSZip): Promise<void> => {
     });
   await removeContentTypeOverrides(zip, files);
 };
+
+/**
+ * Points the slide links of the deck's slides at slides of the output.
+ * They are written as `../slides/slide3.xml`, the part of the template,
+ * which renderDeck does not keep: the link reached the template's slide 3
+ * unrendered, with its notes and media, also when `slides` left it out.
+ *
+ * - A link the render added (`{{LINK 3}}`, `<a href="3">`) goes to the 3rd
+ *   slide of the output, as documented; without one the render fails.
+ * - A link of the template (a jump button) goes to the first copy of the
+ *   template slide it pointed at; without one it is removed.
+ *
+ * @param template The template as loaded.
+ * @param sources The template slide of each output slide, in order.
+ */
+export const retargetSlideLinks = async (
+  zip: JSZip,
+  template: JSZip,
+  sources: number[],
+): Promise<void> => {
+  const presentation = 'ppt/presentation.xml';
+  const presRels = parseRelationships(
+    (await readText(zip, relsOf(presentation))) ?? '',
+  );
+  const xml = (await readText(zip, presentation)) ?? '';
+  const slides = [...xml.matchAll(/<p:sldId\b[^>]*>/g)].map(([tag]) => {
+    const id = attribute(tag, 'r:id');
+    const relation = presRels.find((r) => r.id === id);
+    return relation && resolveTarget(presentation, relation.target);
+  });
+  const outputSlides = new Set(slides);
+  const slideNumber = (target: string | undefined) =>
+    Number(/slide(\d+)\.xml$/.exec(target ?? '')?.[1]);
+  const isSlideLink = (tag: string) =>
+    /\/relationships\/slide$/.test(attribute(tag, 'Type') ?? '') &&
+    attribute(tag, 'TargetMode') !== 'External';
+
+  for (const [index, slide] of slides.entries()) {
+    if (!slide) continue;
+    const relsPath = relsOf(slide);
+    const rels = await readText(zip, relsPath);
+    if (rels === undefined) continue;
+    // the template slide's own slide links: id → template slide number
+    const source = PptPaths.slide(sources[index]);
+    const own = new Map(
+      parseRelationshipTags((await readText(template, relsOf(source))) ?? '')
+        .filter(isSlideLink)
+        .map((tag) => [
+          attribute(tag, 'Id'),
+          slideNumber(resolveTarget(source, attribute(tag, 'Target') ?? '')),
+        ]),
+    );
+    const removed: string[] = [];
+    const result = rels.replace(RELATIONSHIP, (tag) => {
+      if (!isSlideLink(tag)) return tag;
+      const target = resolveTarget(slide, attribute(tag, 'Target') ?? '');
+      if (outputSlides.has(target)) return tag;
+      const id = attribute(tag, 'Id');
+      let to: string | undefined;
+      if (own.has(id)) {
+        to = slides[sources.indexOf(own.get(id))];
+        if (!to) {
+          removed.push(id);
+          return '';
+        }
+      } else {
+        const number = slideNumber(target);
+        to = slides[number - 1];
+        if (!to) {
+          throw new Error(
+            `slide ${index + 1}: a link to slide ${number || target}, but ` +
+              `the deck has ${slides.length} slide${slides.length === 1 ? '' : 's'}`,
+          );
+        }
+      }
+      return tag.replace(
+        /(\sTarget\s*=\s*)("[^"]*"|'[^']*')/,
+        `$1"../slides/${posix.basename(to)}"`,
+      );
+    });
+    if (result === rels) continue;
+    zip.file(relsPath, result);
+    if (removed.length) {
+      zip.file(
+        slide,
+        withoutLinks((await readText(zip, slide)) ?? '', removed),
+      );
+    }
+  }
+};
+
+/** `xml` without the hlinkClick/hlinkHover elements that use `ids`. */
+const withoutLinks = (xml: string, ids: string[]): string =>
+  ids.reduce((text, id) => {
+    const rid = `\\sr:id\\s*=\\s*(["'])${escapeRegExp(id)}\\2`;
+    return text.replace(
+      new RegExp(
+        `<a:(hlinkClick|hlinkHover)\\b[^<>]*?${rid}[^<>]*?(?:/>|>[\\s\\S]*?</a:\\1>)`,
+        'g',
+      ),
+      '',
+    );
+  }, xml);
+
+const RELATIONSHIP = /<(?:\w+:)?Relationship\b[^>]*>/g;
+
+const parseRelationshipTags = (xml: string): string[] =>
+  [...xml.matchAll(RELATIONSHIP)].map(([tag]) => tag);
 
 type Relationship = {
   id: string;

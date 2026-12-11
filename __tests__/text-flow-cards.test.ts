@@ -293,3 +293,11 @@ describe('renderDeck measures a list once for all copies of the slide', () => {
     TIMEOUT,
   );
 });
+
+test('limits.flowPages caps the copies flow() makes of one slide', async () => {
+  const template = await writeCardTemplate('text-flow-cards-limit.pptx');
+  const projects = [1, 2, 3, 4, 5, 6, 7].map((n) => project(n));
+  await expect(
+    renderDeck(template, { projects }, { fonts, limits: { flowPages: 2 } }),
+  ).rejects.toThrow(/flow\(\) needs 3 slides, more than limits\.flowPages \(2\)/);
+});

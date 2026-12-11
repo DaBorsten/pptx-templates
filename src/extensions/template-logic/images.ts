@@ -38,6 +38,8 @@ const SUPPORTED = ['png', 'jpg', 'jpeg', 'gif'];
 const FILE_PATH = /\.(png|jpe?g|gif)$/i;
 
 const EMU_PER_CM = 360000;
+/** Largest width or height the schema allows (ST_PositiveCoordinate). */
+const MAX_SIZE_CM = 27273042316900 / EMU_PER_CM;
 const EMU_PER_PT = 12700;
 
 export type ImageTarget = {
@@ -114,7 +116,7 @@ const readImageFile = (file: string, imageRoot: string | undefined) => {
  * or a file path relative to `imageRoot` (`images/logo.png`).
  */
 export const loadImage = (value: unknown, imageRoot?: string): LoadedImage => {
-  const spec = (
+  let spec = (
     typeof value === 'string' || isBinary(value) ? { data: value } : value
   ) as TemplateImage;
   if (!spec || typeof spec !== 'object') {
@@ -152,6 +154,43 @@ export const loadImage = (value: unknown, imageRoot?: string): LoadedImage => {
       `IMAGE: unsupported extension "${extension ?? ''}" (use ${SUPPORTED.join(', ')})`,
     );
   }
+  // the bytes decide: a data URL or `extension` may name another type
+  const sniffed = sniffExtension(content);
+  if (!sniffed) {
+    throw new Error(`IMAGE: the data is not a ${extension} picture`);
+  }
+  const kind = (ext: string) => (ext === 'jpg' ? 'jpeg' : ext);
+  if (kind(sniffed) !== kind(extension)) extension = sniffed;
+
+  // numbers in data from JSON or a form may come as text: "4"
+  const numeric = (value: unknown): unknown =>
+    typeof value === 'string' && value.trim() && Number.isFinite(+value)
+      ? +value
+      : value;
+  const sizes = { width: spec.width, height: spec.height };
+  for (const side of ['width', 'height'] as const) {
+    const size = numeric(sizes[side]);
+    // 0 and empty mean "not set", as before
+    if (size === undefined || size === null || size === 0 || size === '') {
+      sizes[side] = undefined;
+      continue;
+    }
+    if (typeof size !== 'number' || !(size > 0 && size <= MAX_SIZE_CM)) {
+      throw new Error(
+        `IMAGE: invalid ${side} ${String(size)} (a size in cm above 0)`,
+      );
+    }
+    sizes[side] = size;
+  }
+  let rotation = numeric(spec.rotation);
+  if (rotation === null || rotation === '') rotation = undefined;
+  if (
+    rotation !== undefined &&
+    (typeof rotation !== 'number' || !Number.isFinite(rotation))
+  ) {
+    throw new Error(`IMAGE: invalid rotation ${String(rotation)} (in degrees)`);
+  }
+  spec = { ...spec, ...sizes, rotation: rotation as number | undefined };
   if (spec.border) {
     const { color, width } = spec.border;
     if (typeof color !== 'string' || !/^#?[0-9a-f]{6}$/i.test(color)) {
@@ -317,7 +356,10 @@ const createPicture = (
   };
   const xfrmAttrs: Record<string, number> = {};
   if (image.spec.rotation) {
-    xfrmAttrs.rot = Math.round(image.spec.rotation * 60000);
+    // rot is an xsd:int: a large angle would overflow it
+    xfrmAttrs.rot = Math.round(
+      (((image.spec.rotation % 360) + 360) % 360) * 60000,
+    );
   }
 
   return el(

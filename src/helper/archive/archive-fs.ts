@@ -19,6 +19,7 @@ import {
   makeDirIfNotExists,
 } from '../file-helper';
 import { compressFolder, extractToFolder } from '../jszip-helper';
+import { assertZipLimits } from '../../extensions/limits';
 
 export default class ArchiveFs extends Archive implements IArchive {
   archive: boolean;
@@ -91,7 +92,7 @@ export default class ArchiveFs extends Archive implements IArchive {
     // sees a half-extracted template
     const tmpDir = targetDir.slice(0, -1) + '.' + fs.randomUUID();
     try {
-      await extractToFolder(file, tmpDir);
+      await extractToFolder(file, tmpDir, this.params?.limits);
       await ArchiveFs.renameDir(tmpDir, targetDir);
     } catch (error) {
       await fs.rm(tmpDir, { recursive: true, force: true });
@@ -270,6 +271,7 @@ export default class ArchiveFs extends Archive implements IArchive {
     const zip = new JSZip();
     const newArchive = new ArchiveJszip(file, this.params);
     newArchive.archive = await zip.loadAsync(contents as unknown as InputType);
+    assertZipLimits(newArchive.archive, this.params?.limits);
     return newArchive;
   }
 }

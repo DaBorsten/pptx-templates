@@ -1,6 +1,6 @@
 {
   "name": "pptx-templates",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Fill PowerPoint templates with data: tags, conditions and loops written into the slides, rendered from JavaScript or TypeScript",
   "homepage": "https://daborsten.github.io/pptx-templates/",
   "repository": {
@@ -69,19 +69,18 @@
   ],
   "devDependencies": {
     "@types/jest": "^30.0.0",
-    "@types/node": "^26.6.6",
-    "@types/pixelmatch": "^7.1.0",
+    "@types/node": "^26.6.12",
     "@types/pngjs": "^6.0.5",
     "@types/xmldom": "^0.1.34",
     "@typescript/native": "npm:typescript@^7.0.2",
     "esbuild": "^0.28.2",
     "eslint-plugin-unused-imports": "^4.4.1",
     "jest": "^30.5.2",
-    "oxlint": "^1.95.0",
+    "oxlint": "^1.97.0",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
     "pptx-thumbnailer": "0.1.0",
-    "prettier": "^3.9.10",
+    "prettier": "^3.10.2",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2"

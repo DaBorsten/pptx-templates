@@ -83,12 +83,106 @@ over its metric twin (Carlito).
 name but other bytes are two fonts. Keep the same `data` object between
 renders, the parsed fonts are cached per object.
 
+## Untrusted input
+
+A page that renders what its users upload or type should treat the
+template, the data and the fonts as untrusted. `renderDeck` checks the data
+by itself: text is escaped, link schemes are checked, expressions cannot
+reach JavaScript beyond the data. The template is another matter: it is the
+root of the new deck, and everything in it is kept. For a template from an
+upload, pass `untrustedTemplate: true`:
+
+```ts
+import { renderDeck } from 'pptx-templates';
+
+const upload = new Uint8Array(await (await fetch('/upload')).arrayBuffer());
+const pptx = await renderDeck(upload, { customer: 'Ada' }, { untrustedTemplate: true });
+```
+
+It rejects a template that holds anything that acts when the deck is opened
+or clicked, and names all it found in the error. Keep a kind you trust with
+`allow`:
+
+| Kind | What |
+|---|---|
+| `macros` | VBA projects, a macro-enabled content type |
+| `activeX` | ActiveX controls |
+| `oleObjects` | OLE objects and other embedded documents on slides (charts keep their workbook in any case) |
+| `attachedTemplate` | a template the deck is attached to, usually a path on a share |
+| `linkedFiles` | files loaded when the deck opens: linked pictures, OLE objects, chart workbooks. A UNC path among them sends the Windows credentials of whoever opens the deck |
+| `links` | hyperlinks of the template with a scheme not in `allowedLinkSchemes` |
+| `actions` | click actions that start programs, run macros or open files (`ppaction://program`, `macro`, `ole`, `hlinkfile`, `hlinkpres`) |
+| `dtd` | a DTD, which OOXML does not allow |
+
+```ts
+import { renderDeck } from 'pptx-templates';
+
+const upload = new Uint8Array(await (await fetch('/upload')).arrayBuffer());
+// think-cell charts are OLE objects
+const pptx = await renderDeck(upload, {}, { untrustedTemplate: { allow: ['oleObjects'] } });
+```
+
+`allow` with a kind it does not know fails, so a typo does not turn a
+check off. `checkTemplate` lists what `untrustedTemplate` would reject,
+without rendering, for example to tell the user what to remove from an
+upload:
+
+```ts
+import { checkTemplate } from 'pptx-templates';
+
+const upload = new Uint8Array(await (await fetch('/upload')).arrayBuffer());
+for (const { feature, part, detail } of await checkTemplate(upload, { allow: ['oleObjects'] })) {
+  console.log(`${feature} in ${part}: ${detail}`);
+}
+```
+
+Neither removes comments, their authors or the document properties, and
+neither is a virus scanner for pictures or embedded fonts.
+
+A template that would take too much memory or time is refused, also
+without the option. The `limits` option sets how much; each limit can be
+raised, `Infinity` turns it off:
+
+| Limit | Default | What |
+|---|---|---|
+| `xmlPartSize` | 16 MB | bytes of one XML part, by its zip header (XML takes up to 36 times its size once parsed) |
+| `xmlTotalSize` | 64 MB | bytes of all XML parts |
+| `totalSize` | 4 GB | bytes of all parts |
+| `entries` | 100,000 | entries of the zip |
+| `evaluationSteps` | 50 million | steps of all template expressions of a deck together |
+| `evaluationOutput` | 100 million | characters and list items they produce together |
+| `flowPages` | 1000 | copies `flow()` makes of one slide |
+
+```ts
+import { renderDeck } from 'pptx-templates';
+
+const template = new Uint8Array(await (await fetch('/templates/Catalog.pptx')).arrayBuffer());
+const pptx = await renderDeck(template, { items: [] }, {
+  limits: { xmlTotalSize: 256 * 1024 ** 2, flowPages: Infinity },
+});
+```
+
+`Automizer` takes the zip limits the same way: `new Automizer({ limits })`.
+The defaults are exported as `DEFAULT_LIMITS`.
+
+A part that inflates to more than its zip header says (a zip bomb with a
+false size) is always stopped while it inflates. Font files are read
+without a size limit; one whose tables overlap, so that its faces read the
+same bytes again and again, is refused.
+
+Error messages quote the template and the data. Show them with
+`textContent`, never with `innerHTML`.
+
 ## Limits
 
 - Logging and `allowedLinkSchemes` follow each render through
-  `AsyncLocalStorage` in Node. The browser has none: renders that run at the
-  same time may use each other's logger and link schemes. One render at a
-  time works as in Node.
+  `AsyncLocalStorage` in Node. The browser has none: while two renders with
+  different settings run at the same time, neither sees its logger or link
+  schemes; they log to the console and allow the default schemes only, so
+  a link that needs `allowedLinkSchemes` fails. One render at a time works
+  as in Node.
+- Loading JSZip in a page installs `setImmediate` on `window`, JSZip's
+  polyfill for its own scheduling.
 - Packing the .pptx deflates with the browser's `CompressionStream`
   (Chrome 103, Firefox 113, Safari 16.4); older browsers fall back to
   JSZip's deflate, about four times slower. Reading the template goes

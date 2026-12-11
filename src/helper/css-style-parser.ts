@@ -176,7 +176,8 @@ export const parseCssFontSize = (input: string): number | undefined => {
 
   const points = match[2] === 'pt' ? numeric : numeric * PX_TO_PT;
 
-  return Math.round(points * 100);
+  // ST_TextFontSize: 1 to 4000 pt; outside it PowerPoint repairs the file
+  return Math.min(Math.max(Math.round(points * 100), 100), 400000);
 };
 
 /** CSS `font-weight` → bold. Numeric weights are bold from 600 up. */

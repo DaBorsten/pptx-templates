@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 import { readFileSync } from '../../platform';
-import JSZip from 'jszip';
+import { loadZip } from '../limits';
+import { readText } from '../template-render/zip-text';
 import { DOMParser } from '@xmldom/xmldom';
 import {
   isAltTextTemplate,
@@ -40,7 +41,7 @@ export const listTemplateCommands = async (
   options?: ListTemplateCommandsOptions,
 ): Promise<TemplateCommand[]> => {
   const content = typeof pptx === 'string' ? readFileSync(pptx) : pptx;
-  const zip = await JSZip.loadAsync(content);
+  const zip = await loadZip(content, options?.limits);
   const { pattern } = tagSyntax(options);
 
   const slides = Object.keys(zip.files)
@@ -54,7 +55,7 @@ export const listTemplateCommands = async (
 
   const commands: TemplateCommand[] = [];
   for (const { name, slide } of slides) {
-    const xml = await zip.file(name).async('string');
+    const xml = await readText(zip, name);
     const doc = new DOMParser().parseFromString(xml, 'application/xml');
     const aliases = new Map<string, string>();
     const paragraphs = Array.from(
