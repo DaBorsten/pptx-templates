@@ -11,7 +11,7 @@ import {
 import type { Limits } from '../limits';
 import ArchiveJszip from '../../helper/archive/archive-jszip';
 import Archive from '../../helper/archive/archive';
-import { XmlParseCache } from '../../helper/xml-parse-cache';
+import { budgetOf, shareBudget } from '../template-logic/budget';
 import { PptPaths } from '../../helper/ppt-paths';
 import { removeUnreachableParts, retargetSlideLinks } from './prune';
 import { generatePptx } from './zip-writer';
@@ -71,8 +71,8 @@ async function buildDeck(
   content: Buffer,
   /** `content`, loaded: shared by the root and the source template. */
   loaded: JSZip,
-  /** The parse cache of the counting archive, shared with the deck's. */
-  parseCache: XmlParseCache,
+  /** Shares the parse cache and evaluation budget with the output. */
+  counting: ArchiveJszip,
   data: TemplateData,
   renderOptions: RenderTemplateOptions,
   select: SelectSlides,
@@ -83,6 +83,7 @@ async function buildDeck(
   const {
     default: Automizer,
     CallbackError,
+    XmlRelationshipHelper,
     modify,
     TemplateRenderError,
   } = await import('../../index');
@@ -99,10 +100,29 @@ async function buildDeck(
   usePreloaded(pres.rootTemplate.archive, loaded);
   usePreloaded(pres.getTemplate('deck').archive, loaded);
   // the slides counted are the ones the deck gets: parsed once
-  shareParseCache(parseCache, pres.rootTemplate.archive);
-  shareParseCache(parseCache, pres.getTemplate('deck').archive);
+  const source = pres.getTemplate('deck').archive;
+  shareParseCache(counting.parseCache, pres.rootTemplate.archive);
+  shareParseCache(counting.parseCache, source);
+  shareBudget(counting, pres.rootTemplate.archive, renderOptions);
 
-  const available = await pres.getTemplate('deck').getAllSlideNumbers();
+  // getAllSlideNumbers sorts by part number, even after a slide was moved.
+  const { XmlTemplateHelper } =
+    await import('../../helper/xml-template-helper');
+  const helper = new XmlTemplateHelper(source);
+  const targets = await XmlRelationshipHelper.getRelationshipItems(
+    source,
+    helper.path,
+    (element, slides) => {
+      if (element.getAttribute('TargetMode') === 'External') return;
+      // Strict and Transitional OOXML use different relationship namespaces.
+      if (element.getAttribute('Type')?.endsWith('/slide')) {
+        slides.push(XmlRelationshipHelper.parseRelationTarget(element));
+      }
+    },
+  );
+  const available = (await helper.filterVisibleSlides(targets)).map(
+    (s) => s.number,
+  );
   const slides = await select(available);
   const missing = slides
     .map((s) => s.number)
@@ -154,7 +174,10 @@ async function buildDeck(
 }
 
 /** Lets an archive copy parts the cache has parsed already. */
-const shareParseCache = (cache: XmlParseCache, archive: unknown): void => {
+const shareParseCache = (
+  cache: Archive['parseCache'],
+  archive: unknown,
+): void => {
   if (archive instanceof Archive) archive.parseCache = cache;
 };
 
@@ -173,9 +196,21 @@ const usePreloaded = (archive: unknown, zip: JSZip): void => {
 };
 
 /** Whether a slide of the deck calls flow() (cheap text check). */
-const usesFlow = async (zip: JSZip, number: number): Promise<boolean> => {
+const usesFlow = async (
+  { zip, archive }: CountDeck,
+  number: number,
+): Promise<boolean> => {
   const xml = await readText(zip, PptPaths.slide(number));
   if (!xml) return false;
+  // The XML parser resolves character references and CDATA in a:t.
+  // Read the same text here so the fast path cannot miss an encoded call.
+  if (xml.includes('&#') || xml.includes('<![CDATA[')) {
+    const doc = archive.parseXml(xml);
+    const decoded = Array.from(doc.getElementsByTagName('a:t'))
+      .map((t) => t.textContent)
+      .join('');
+    return /flow\s*\(/.test(decoded);
+  }
   // Runs joined: a tag can be split across several a:t
   const text = [...xml.matchAll(/<a:t(?:\s[^<>]*)?>([^<]*)<\/a:t>/g)]
     .map((m) => m[1])
@@ -253,7 +288,7 @@ const flowPagesOf = async (
   data: TemplateData,
   options: RenderTemplateOptions,
 ): Promise<number> => {
-  if (!(await usesFlow(deck.zip, slide))) return 1;
+  if (!(await usesFlow(deck, slide))) return 1;
   // Loaded here, through the package entry (see buildDeck)
   const { modify, TemplateRenderError } = await import('../../index');
   const slidePath = PptPaths.slide(slide);
@@ -318,7 +353,7 @@ export const renderDeck = async (
   return buildDeck(
     content,
     zip,
-    deck.archive.parseCache,
+    deck.archive,
     data,
     renderOptions,
     async (available) => {
@@ -345,6 +380,7 @@ export const renderDeck = async (
               slideOptions,
               renderOptions.flowPage ?? page,
               pages,
+              budgetOf(deck.archive, renderOptions),
             );
           } catch (error) {
             throw withSlideNumber(error, number);

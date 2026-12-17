@@ -35,9 +35,10 @@ const parsePng = (buffer: Buffer): ImageDimensions => {
 const parseJpeg = (buffer: Buffer): ImageDimensions => {
   let offset = 2;
   while (offset + 1 < buffer.length) {
-    if (buffer[offset] !== 0xff) {
-      throw new Error('Malformed JPEG: expected marker');
-    }
+    // Some encoders leave padding between segments. Resume at the next
+    // marker, never interpreting bytes inside a length-delimited segment.
+    offset = buffer.indexOf(0xff, offset);
+    if (offset < 0) break;
     // 0xFF fill bytes may pad the space between segments
     while (offset < buffer.length && buffer[offset] === 0xff) {
       offset++;

@@ -162,6 +162,10 @@ const pptx = await renderDeck(template, { items: [] }, {
 });
 ```
 
+The evaluation limits include the work of checking `HIDE-SLIDE` in the
+notes, measuring `flow()` lists and rendering the output. The expression
+that exceeds either limit fails, even if it is the last tag.
+
 `Automizer` takes the zip limits the same way: `new Automizer({ limits })`.
 The defaults are exported as `DEFAULT_LIMITS`.
 

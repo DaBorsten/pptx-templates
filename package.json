@@ -90,6 +90,7 @@
     "buffer": "^6.0.3",
     "jszip": "^3.10.2",
     "path-browserify": "^1.0.1",
+    "saxes": "^6.0.0",
     "slugify": "^1.6.9"
   },
   "packageManager": "bun@1.4.5",

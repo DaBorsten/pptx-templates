@@ -18,6 +18,7 @@ import {
   tagSyntax,
 } from '../template-logic/commands';
 import {
+  newExpressionBudget,
   TemplateExpression,
   TemplateScope,
 } from '../template-logic/expression';
@@ -156,6 +157,7 @@ export const evaluateHideConditions = async (
   options: RenderTemplateOptions,
   page: number,
   pages: number,
+  budget = newExpressionBudget(options.limits),
 ): Promise<boolean> => {
   if (!conditions.length) return false;
   const scope = scopeOf([
@@ -172,6 +174,7 @@ export const evaluateHideConditions = async (
     },
   ]);
   const evaluation = {
+    budget,
     strict: options.strict ?? false,
     allowStringPatterns: options.allowStringPatterns ?? false,
   };
