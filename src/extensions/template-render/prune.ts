@@ -171,10 +171,23 @@ type Relationship = {
   image: boolean;
 };
 
-const attribute = (tag: string, name: string): string | undefined => {
-  const match = new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`).exec(
-    tag,
-  );
+const attributePattern = (name: string) =>
+  new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`);
+
+const ATTRIBUTES = {
+  Id: attributePattern('Id'),
+  Target: attributePattern('Target'),
+  TargetMode: attributePattern('TargetMode'),
+  Type: attributePattern('Type'),
+  PartName: attributePattern('PartName'),
+  'r:id': attributePattern('r:id'),
+};
+
+const attribute = (
+  tag: string,
+  name: keyof typeof ATTRIBUTES,
+): string | undefined => {
+  const match = ATTRIBUTES[name].exec(tag);
   return match ? decodeEntities(match[2] ?? match[3]) : undefined;
 };
 

@@ -3,44 +3,37 @@
  *
  * xmldom 0.9 copies the scalar properties of each node with a `for … in`
  * loop over the whole prototype chain (about 80 keys per element), which
- * made cloning most of the time `flow()` takes. This copies the same own
- * scalar properties onto a node made by the document's own factory (by
- * name, see copiesByName), attaches cloned attributes with
- * `setAttributeNode` and children with `appendChild`, as xmldom does.
+ * made cloning most of the time `flow()` takes; it also validates every
+ * insertion, though a copy of a valid tree is valid. This builds the copies
+ * with constructors that set the same own properties (copiesByName checks
+ * that they are the ones xmldom sets) and links them directly. With an
+ * xmldom whose nodes have other properties, it copies the scalar ones onto
+ * a node made by the document's own factory and attaches attributes and
+ * children with `setAttributeNode` and `appendChild`, as xmldom does.
  *
  * Elements, attributes and text nodes of XML documents take the fast path.
  * Anything else (comments, CDATA, processing instructions, HTML documents)
  * and any error on the way fall back to xmldom's own `cloneNode`.
  */
 
-import { DOMParser } from '@xmldom/xmldom';
+import {
+  type Attrs,
+  AttributeNode,
+  attach,
+  copiesByName,
+  type DomDocument,
+  type DomNode,
+  ELEMENT_NODE,
+  ElementNode,
+  link,
+  type LinkedNode,
+  type Source,
+  TEXT_NODE,
+  TextNode,
+  XmlDocumentNode,
+} from './xml-nodes';
 
-const ELEMENT_NODE = 1;
-const ATTRIBUTE_NODE = 2;
-const TEXT_NODE = 3;
-
-/** The parts of an xmldom node this file touches. */
-type DomNode = {
-  nodeType: number;
-  ownerDocument: DomDocument | null;
-  firstChild: DomNode | null;
-  nextSibling: DomNode | null;
-  tagName?: string;
-  data?: string;
-  name?: string;
-  attributes?: { length: number; item(i: number): DomNode | null };
-  cloneNode(deep?: boolean): DomNode;
-  appendChild(child: DomNode): DomNode;
-  setAttributeNode?(attr: DomNode): DomNode | null;
-};
-
-type DomDocument = {
-  type?: string;
-  contentType?: string;
-  createElement(tagName: string): DomNode;
-  createAttribute(name: string): DomNode;
-  createTextNode(data: string): DomNode;
-};
+export { copiesByName };
 
 /** Documents whose factories behave as xmldom's cloneNode (no HTML rules). */
 const isPlainXml = (doc: DomDocument | null): doc is DomDocument =>
@@ -59,155 +52,55 @@ const copyScalars = (source: DomNode, target: DomNode): void => {
   }
 };
 
-/*
- * The own scalar properties xmldom gives each kind of node, copied by name.
- * Reading them by name is several times faster than Object.keys with
- * computed keys (most of the time a clone took). Same rule as cloneNode:
- * copied where different (`!=`). Properties the factory sets already
- * (tagName, name, data) are compared like the rest.
- */
-type Scalars = Record<string, unknown>;
-
-const copyElementScalars = (from: Scalars, to: Scalars): void => {
-  if (from.nodeName != to.nodeName) to.nodeName = from.nodeName;
-  if (from.tagName != to.tagName) to.tagName = from.tagName;
-  if (from.namespaceURI != to.namespaceURI) to.namespaceURI = from.namespaceURI;
-  if (from.prefix != to.prefix) to.prefix = from.prefix;
-  if (from.localName != to.localName) to.localName = from.localName;
-  if (from.lineNumber != to.lineNumber) to.lineNumber = from.lineNumber;
-  if (from.columnNumber != to.columnNumber) to.columnNumber = from.columnNumber;
-};
-
-const copyAttributeScalars = (from: Scalars, to: Scalars): void => {
-  if (from.namespaceURI != to.namespaceURI) to.namespaceURI = from.namespaceURI;
-  if (from.prefix != to.prefix) to.prefix = from.prefix;
-  if (from.nodeName != to.nodeName) to.nodeName = from.nodeName;
-  if (from.name != to.name) to.name = from.name;
-  if (from.specified != to.specified) to.specified = from.specified;
-  if (from.localName != to.localName) to.localName = from.localName;
-  if (from.lineNumber != to.lineNumber) to.lineNumber = from.lineNumber;
-  if (from.columnNumber != to.columnNumber) to.columnNumber = from.columnNumber;
-  if (from.nodeValue != to.nodeValue) to.nodeValue = from.nodeValue;
-  if (from.value != to.value) to.value = from.value;
-};
-
-const copyTextScalars = (from: Scalars, to: Scalars): void => {
-  if (from._data != to._data) to._data = from._data;
-  if (from.length != to.length) to.length = from.length;
-  if (from.lineNumber != to.lineNumber) to.lineNumber = from.lineNumber;
-  if (from.columnNumber != to.columnNumber) to.columnNumber = from.columnNumber;
-};
-
-/** The own scalar properties each copy function above handles. */
-const HANDLED: Record<number, Set<string>> = {
-  [ELEMENT_NODE]: new Set([
-    'nodeName',
-    'tagName',
-    'namespaceURI',
-    'prefix',
-    'localName',
-    'lineNumber',
-    'columnNumber',
-  ]),
-  [ATTRIBUTE_NODE]: new Set([
-    'namespaceURI',
-    'prefix',
-    'nodeName',
-    'name',
-    'specified',
-    'localName',
-    'lineNumber',
-    'columnNumber',
-    'nodeValue',
-    'value',
-  ]),
-  [TEXT_NODE]: new Set(['_data', 'length', 'lineNumber', 'columnNumber']),
-};
-
-/**
- * Whether the copy by name covers every own scalar property xmldom gives
- * its nodes: checked once per process on a parsed sample (namespaces,
- * prefixed attributes, text), its clone and nodes made by the factories.
- * A property it does not know (another xmldom version): the generic copy.
- * A process-wide fact about the installed xmldom, not per-render state.
- */
-let byName: boolean | undefined;
-
-export const copiesByName = (): boolean => {
-  if (byName !== undefined) return byName;
-  byName = false;
-  try {
-    const sample = new DOMParser().parseFromString(
-      '<a:r xmlns:a="urn:a" xmlns:r="urn:r" r:id="1" b="x"><a:t>t</a:t></a:r>',
-      'application/xml',
-    ) as unknown as { documentElement: DomNode } & DomDocument;
-    const root = sample.documentElement;
-    const nodes: DomNode[] = [];
-    const collect = (node: DomNode) => {
-      nodes.push(node);
-      const attrs = node.attributes;
-      for (let i = 0; attrs && i < attrs.length; i++) nodes.push(attrs.item(i));
-      for (let c = node.firstChild; c; c = c.nextSibling) collect(c);
-    };
-    collect(root);
-    collect(root.cloneNode(true));
-    nodes.push(
-      sample.createElement('a:p'),
-      sample.createAttribute('x'),
-      sample.createTextNode('t'),
-    );
-    byName = nodes.every((node) => {
-      const handled = HANDLED[node.nodeType];
-      const own = node as unknown as Scalars;
-      return (
-        !!handled &&
-        Object.keys(own).every(
-          (key) => typeof own[key] === 'object' || handled.has(key),
-        )
-      );
-    });
-  } catch {
-    byName = false;
+/** One element or text node, its attributes, not its children. */
+const copyNode = (doc: DomDocument, node: DomNode): LinkedNode | undefined => {
+  if (node.nodeType === TEXT_NODE) return new TextNode(doc, node);
+  if (node.nodeType !== ELEMENT_NODE) return undefined;
+  const copy = new ElementNode(doc, node);
+  const from = node.attributes as unknown as Attrs;
+  for (let i = 0; i < from.length; i++) {
+    attach(copy, new AttributeNode(doc, from[i], copy));
   }
-  return byName;
-};
-
-const cloneAttribute = (
-  doc: DomDocument,
-  attr: DomNode,
-  fast: boolean,
-): DomNode => {
-  const copy = doc.createAttribute(attr.name);
-  if (fast) {
-    copyAttributeScalars(
-      attr as unknown as Scalars,
-      copy as unknown as Scalars,
-    );
-  } else copyScalars(attr, copy);
   return copy;
 };
 
+const linkedClone = (doc: DomDocument, root: DomNode): DomNode | undefined => {
+  const top = copyNode(doc, root);
+  if (!top) return undefined;
+  // depth-first without recursion: [source parent, its copy]
+  const stack: [DomNode, LinkedNode][] = [[root, top]];
+  while (stack.length) {
+    const [source, target] = stack.pop();
+    for (let child = source.firstChild; child; child = child.nextSibling) {
+      let copy = copyNode(doc, child);
+      if (!copy) {
+        // comments, CDATA, processing instructions: no children
+        copy = child.cloneNode(true) as unknown as LinkedNode;
+        copy.ownerDocument = doc;
+      }
+      link(target, copy);
+      if (child.firstChild) stack.push([child, copy]);
+    }
+  }
+  return top as unknown as DomNode;
+};
+
 /** One node without its children, or undefined: use xmldom's cloneNode. */
-const cloneShallow = (
-  doc: DomDocument,
-  node: DomNode,
-  fast: boolean,
-): DomNode | undefined => {
+const cloneShallow = (doc: DomDocument, node: DomNode): DomNode | undefined => {
   if (node.nodeType === TEXT_NODE) {
     const copy = doc.createTextNode(node.data);
-    if (fast) {
-      copyTextScalars(node as unknown as Scalars, copy as unknown as Scalars);
-    } else copyScalars(node, copy);
+    copyScalars(node, copy);
     return copy;
   }
   if (node.nodeType !== ELEMENT_NODE) return undefined;
   const copy = doc.createElement(node.tagName);
-  if (fast) {
-    copyElementScalars(node as unknown as Scalars, copy as unknown as Scalars);
-  } else copyScalars(node, copy);
+  copyScalars(node, copy);
   const attrs = node.attributes;
   for (let i = 0; i < attrs.length; i++) {
-    copy.setAttributeNode(cloneAttribute(doc, attrs.item(i), fast));
+    const attr = attrs.item(i);
+    const attrCopy = doc.createAttribute(attr.name);
+    copyScalars(attr, attrCopy);
+    copy.setAttributeNode(attrCopy);
   }
   return copy;
 };
@@ -218,14 +111,19 @@ const fastClone = (
   deep: boolean,
   fast: boolean,
 ): DomNode => {
-  const top = cloneShallow(doc, root, fast) ?? root.cloneNode(deep);
+  if (fast) {
+    const copy = deep
+      ? linkedClone(doc, root)
+      : (copyNode(doc, root) as unknown as DomNode | undefined);
+    return copy ?? root.cloneNode(deep);
+  }
+  const top = cloneShallow(doc, root) ?? root.cloneNode(deep);
   if (!deep || root.nodeType !== ELEMENT_NODE) return top;
-  // depth-first without recursion: [source parent, its copy]
   const stack: [DomNode, DomNode][] = [[root, top]];
   while (stack.length) {
     const [source, target] = stack.pop();
     for (let child = source.firstChild; child; child = child.nextSibling) {
-      const shallow = cloneShallow(doc, child, fast);
+      const shallow = cloneShallow(doc, child);
       if (shallow) {
         target.appendChild(shallow);
         if (child.firstChild) stack.push([child, shallow]);
@@ -271,34 +169,25 @@ export const cloneDocument = <T>(source: T): T | undefined => {
     return undefined;
   }
   try {
-    // the parser's own document: implementation, doctype, contentType
-    const copy = new DOMParser().parseFromString(
-      '<x/>',
-      'application/xml',
-    ) as unknown as DomDocument & {
-      documentElement: DomNode;
-      removeChild(child: DomNode): DomNode;
-      appendChild(child: DomNode): DomNode;
-      createProcessingInstruction(target: string, data: string): DomNode;
-    };
-    copy.removeChild(copy.documentElement);
+    const copy = new XmlDocumentNode();
     for (let child = doc.firstChild; child; child = child.nextSibling) {
       if (child.nodeType === ELEMENT_NODE || child.nodeType === TEXT_NODE) {
-        copy.appendChild(fastClone(copy, child, true, true));
+        const node = linkedClone(copy, child) as unknown as LinkedNode;
+        link(copy, node);
+        if (child.nodeType === ELEMENT_NODE) copy.documentElement = node;
       } else if (child.nodeType === 7) {
-        const pi = child as unknown as Scalars & DomNode;
+        const pi = child as unknown as Source;
         const node = copy.createProcessingInstruction(
           pi.target as string,
           pi.data as string,
-        ) as unknown as Scalars & DomNode;
+        );
+        const own = node as unknown as Source;
         // a declaration without data has null, the factory makes ''
-        if (pi._data !== node._data) node._data = pi._data;
-        if (pi.length !== node.length) node.length = pi.length;
-        if (pi.lineNumber != node.lineNumber) node.lineNumber = pi.lineNumber;
-        if (pi.columnNumber != node.columnNumber) {
-          node.columnNumber = pi.columnNumber;
-        }
-        copy.appendChild(node);
+        if (pi._data !== own._data) own._data = pi._data;
+        if (pi.length !== own.length) own.length = pi.length;
+        own.lineNumber = pi.lineNumber;
+        own.columnNumber = pi.columnNumber;
+        link(copy, node);
       } else {
         return undefined;
       }

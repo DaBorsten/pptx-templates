@@ -28,8 +28,14 @@ const PROPS = [
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyNode = Record<string, any>;
 
+/** An own null or undefined that reads the same without it. */
+const isDefault = (node: AnyNode, key: string): boolean =>
+  (node[key] ?? null) === null &&
+  Object.getPrototypeOf(node)[key] === node[key];
+
 const scalars = (node: AnyNode): string => {
   const result: [string, unknown][] = Object.keys(node)
+    .filter((k) => !isDefault(node, k))
     .filter((k) => typeof node[k] !== 'object' || node[k] === null)
     .map((k) => [k, node[k]]);
   PROPS.forEach((k) => result.push([`@${k}`, node[k]]));
@@ -57,9 +63,21 @@ const difference = (a: AnyNode, b: AnyNode, at: string): string | undefined => {
   const childrenA = Array.from(a.childNodes ?? []) as AnyNode[];
   const childrenB = Array.from(b.childNodes ?? []) as AnyNode[];
   if (childrenA.length !== childrenB.length) return `${at}: child count`;
+  if (
+    b.firstChild !== (childrenB[0] ?? null) ||
+    b.lastChild !== (childrenB[childrenB.length - 1] ?? null)
+  ) {
+    return `${at}: first or last child`;
+  }
   for (let i = 0; i < childrenA.length; i++) {
     if (childrenA[i].parentNode !== a || childrenB[i].parentNode !== b) {
       return `${at}: parentNode`;
+    }
+    if (
+      childrenB[i].previousSibling !== (childrenB[i - 1] ?? null) ||
+      childrenB[i].nextSibling !== (childrenB[i + 1] ?? null)
+    ) {
+      return `${at}: siblings`;
     }
     const d = difference(childrenA[i], childrenB[i], `${at}/${i}`);
     if (d) return d;

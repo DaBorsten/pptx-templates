@@ -6,7 +6,7 @@ import { Buffer } from 'buffer';
 import { readFile } from '../../platform';
 import JSZip from 'jszip';
 import { loadZip } from '../limits';
-import { DOMParser } from '@xmldom/xmldom';
+import { parseXml } from '../../helper/xml-parse-cache';
 import { serializeXml } from '../../helper/xml-serializer';
 import { XmlDocument, XmlElement } from '../../types/xml-types';
 import { PptPaths } from '../../helper/ppt-paths';
@@ -46,12 +46,6 @@ export type IsSlideHiddenOptions = RenderTemplateOptions & {
 
 const NOTES_REL =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide';
-
-const parseXml = (xml: string): XmlDocument =>
-  new DOMParser().parseFromString(
-    xml,
-    'application/xml',
-  ) as unknown as XmlDocument;
 
 const elements = (
   parent: XmlDocument | XmlElement,

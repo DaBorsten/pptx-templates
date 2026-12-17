@@ -30,6 +30,24 @@ from the `buffer` package, and the files that use Node's `fs`, `zlib` and
 `crypto` are replaced by versions without them. No polyfill settings are
 needed.
 
+## Repeated previews
+
+Fetch the template once and pass the same `ArrayBuffer` or `Uint8Array`
+to each `renderDeck` call. For templates up to 16 MiB, with up to 4 MiB of
+unpacked XML, the browser keeps a private snapshot, the opened ZIP and
+caches of unpacked and parsed XML. Larger templates are loaded anew on every
+call, and one that `untrustedTemplate` rejects is not kept. The 16
+templates used last are kept, with up to 4 MiB of XML together. The bytes
+are compared on every call, so editing the buffer in place also works.
+Each render still checks its own limits and trust settings, evaluates the
+tags and measures the current data with the selected fonts.
+
+With native compression, the browser also keeps up to 512 XML and
+relationship parts from the last successful render (1 MiB of input in
+total) and their compressed bytes. Only byte-identical parts reuse their
+compression. These parts can include rendered text. Drop references to the
+template buffer when the preview closes to let the browser reclaim the cache.
+
 ## What works and what does not
 
 Everything `renderDeck` does in Node: tags, conditions and loops, `IMAGE`,
@@ -187,8 +205,7 @@ Error messages quote the template and the data. Show them with
   as in Node.
 - Loading JSZip in a page installs `setImmediate` on `window`, JSZip's
   polyfill for its own scheduling.
-- Packing the .pptx deflates with the browser's `CompressionStream`
-  (Chrome 103, Firefox 113, Safari 16.4); older browsers fall back to
-  JSZip's deflate, about four times slower. Reading the template goes
-  through JSZip, so a browser render still takes up to twice as long as in
-  Node. The slides are the same, the file's bytes may not be.
+- The browser uses `DecompressionStream` to read deflated parts and
+  `CompressionStream` to pack the .pptx. Each falls back to JSZip when
+  raw deflate is unavailable. The slides are the same as in Node, though
+  the ZIP bytes can differ.

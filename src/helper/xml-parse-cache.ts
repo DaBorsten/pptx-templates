@@ -1,6 +1,46 @@
-import { DOMParser } from '@xmldom/xmldom';
+import { DOMParser, ParseError } from '@xmldom/xmldom';
 import { XmlDocument } from '../types/xml-types';
 import { cloneDocument } from './xml-clone';
+import { MAX_DEPTH, parseXmlFast } from './xml-fast-parse';
+
+type Handler = new (...args: unknown[]) => {
+  startElement(...args: unknown[]): void;
+  endElement(...args: unknown[]): void;
+};
+
+// an option of DOMParser, its default missing from the types
+const { domHandler: DefaultHandler } = new DOMParser() as unknown as {
+  domHandler: Handler;
+};
+
+/** xmldom's handler of parser events, stopping at MAX_DEPTH. */
+class BoundedHandler extends DefaultHandler {
+  private depth = 0;
+
+  startElement(...args: unknown[]): void {
+    // only a ParseError ends the parsing, xmldom goes on after others
+    if (++this.depth > MAX_DEPTH) {
+      throw new ParseError(`XML nested more than ${MAX_DEPTH} levels deep`);
+    }
+    super.startElement(...args);
+  }
+
+  endElement(...args: unknown[]): void {
+    this.depth--;
+    super.endElement(...args);
+  }
+}
+
+/**
+ * An XML part parsed with xmldom, or by parseXmlFast with the same result.
+ * Throws for more than MAX_DEPTH levels.
+ */
+export const parseXml = (xml: string): XmlDocument =>
+  parseXmlFast(xml) ??
+  (new DOMParser({ domHandler: BoundedHandler }).parseFromString(
+    xml,
+    'application/xml',
+  ) as unknown as XmlDocument);
 
 /**
  * Parses XML parts, and copies the result for a part it has parsed before
@@ -11,9 +51,10 @@ import { cloneDocument } from './xml-clone';
  * Memory: a text parsed for the first time leaves only its checksum (a
  * text seen once keeps nothing else). The second parse of the same text
  * keeps the text and an untouched copy of its document, which the third
- * and later ones copy. A parsed document takes about 36 bytes per
- * character of XML, so the copies kept are limited to LIMIT characters of
- * text (about 150 MB at most, a few MB for usual templates), and texts
+ * and later ones copy. A parsed document takes about 25 bytes per
+ * character of XML, up to 80 if it consists of tiny tags, so the copies kept
+ * are limited to LIMIT characters of text (about 100 MB, 320 MB for tiny
+ * tags, a few MB for usual templates), and texts
  * above MAX_TEXT are always parsed. A checksum that matches by chance only
  * keeps a copy that is never used: copies are looked up by the full text.
  */
@@ -40,10 +81,7 @@ export class XmlParseCache {
       const copy = cloneDocument(known);
       if (copy) return copy;
     }
-    const parsed = new DOMParser().parseFromString(
-      xmlString,
-      'application/xml',
-    ) as unknown as XmlDocument;
+    const parsed = parseXml(xmlString);
     // OOXML allows no DTD: PowerPoint refuses a part that keeps one
     const doc = parsed as unknown as {
       doctype?: unknown;

@@ -128,7 +128,9 @@ tools/               ai-instructor, fork (upstream sync), validate-pptx, render-
 - **No module-level state**: concurrent `Automizer` instances are supported
   (`__tests__/concurrent-instances.test.ts`). `ContentTracker` hangs on the
   output archive (`archive.contentTracker`, absent on source archives); `log`
-  resolves the logger per async call tree.
+  resolves the logger per async call tree. The one exception is
+  `template-render/template-cache.ts`: opened templates, compared byte by byte
+  on every render.
 - **XML cache**: `readXml` parses once per path, `writeXml` only updates the
   cache, serialization happens at output. Re-reading mid-run returns the mutated
   DOM.

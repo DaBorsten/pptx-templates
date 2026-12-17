@@ -159,6 +159,24 @@ export const rememberWritten = (
   }
 };
 
+/**
+ * Loaded XML parts read before, of a template renderDeck keeps (keepReads):
+ * it reads a part several times, and again in the next render. Other zips
+ * would only hold all their XML unpacked. Keyed by the zip object, which
+ * JSZip replaces on write. Text and bytes are kept apart: the trust
+ * check asks for the bytes and must see a UTF-16 part as it is.
+ */
+const loadedText = new WeakMap<JSZip.JSZipObject, string>();
+const loadedBytes = new WeakMap<JSZip.JSZipObject, Buffer>();
+const keptReads = new WeakSet<JSZip.JSZipObject>();
+const XML_PART = /\.(xml|rels)$/i;
+
+/** Keeps the XML parts of `zip` unpacked once they are read. */
+export const keepReads = (zip: JSZip): void =>
+  Object.values(zip.files).forEach((file) => {
+    if (XML_PART.test(file.name)) keptReads.add(file);
+  });
+
 const SURROGATE = /[\uD800-\uDFFF]/;
 
 const toText = (bytes: Buffer): string | undefined => {
@@ -208,11 +226,23 @@ export const readFast = (
 ): string | Buffer | undefined => {
   const written = writtenData.get(file);
   if (written !== undefined) return fromWritten(written, type, copy);
+  const text = type === 'string' ? loadedText.get(file) : undefined;
+  if (text !== undefined) return text;
+  const bytes = loadedBytes.get(file);
+  if (bytes && type === 'nodebuffer') return copy ? Buffer.from(bytes) : bytes;
   const raw = loadedRaw(file);
   if (!raw) return undefined;
   if (raw.stored) return fromBytes(raw, raw.bytes, type, copy);
   if (raw.size > SYNC_INFLATE_MAX) return undefined;
-  return fromBytes(raw, inflateSync(raw), type, copy);
+  const inflated = bytes ?? inflateSync(raw);
+  const result = fromBytes(raw, inflated, type, copy);
+  if (result === undefined || !keptReads.has(file)) return result;
+  if (typeof result === 'string') {
+    loadedText.set(file, result);
+    return result;
+  }
+  loadedBytes.set(file, inflated);
+  return copy ? Buffer.from(inflated) : inflated;
 };
 
 /**

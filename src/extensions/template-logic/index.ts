@@ -16,6 +16,8 @@ type PartContext = {
   targetTemplate?: RootPresTemplate;
   /** countFlowPages: see RenderContext.countOnly. */
   countOnly?: boolean;
+  /** Read-only style sources of an unchanged, kept template. */
+  countStyles?: typeof loadSlideStyles;
 };
 
 const isXmlElement = (value: unknown): value is XmlElement =>
@@ -58,7 +60,7 @@ export const renderTemplate =
     let stylesPromise: ReturnType<typeof loadSlideStyles> | undefined;
     const styles = () =>
       part?.targetArchive && part.targetPath
-        ? (stylesPromise ??= loadSlideStyles(
+        ? (stylesPromise ??= (part.countStyles ?? loadSlideStyles)(
             part.targetArchive,
             part.targetPath,
           ))

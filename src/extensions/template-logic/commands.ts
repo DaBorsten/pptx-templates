@@ -71,6 +71,10 @@ export const isAltTextTemplate = (
   );
 };
 
+const FOR = new RegExp(`^FOR\\s+\\$?(${IDENT})\\s+IN\\s+([\\s\\S]+)$`, 'iu');
+const ALIAS = new RegExp(`^ALIAS\\s+(${IDENT})\\s+([\\s\\S]+)$`, 'iu');
+const REFERENCE = new RegExp(`^\\s*\\*(${IDENT})\\s*$`, 'u');
+
 /**
  * Classifies the inside of a tag (`IF a > 1`, `= name`, `item.price`, …),
  * following the docx-templates command set. `*alias` references must be
@@ -89,11 +93,7 @@ export const parseCommand = (inner: string, tag: string): ParsedCommand => {
   }
   if (/^ELSE$/i.test(content)) return { type: 'ELSE', code: '' };
   if (/^END-?IF\b/i.test(content)) return { type: 'END-IF', code: '' };
-  if (
-    (m = new RegExp(`^FOR\\s+\\$?(${IDENT})\\s+IN\\s+([\\s\\S]+)$`, 'iu').exec(
-      content,
-    ))
-  ) {
+  if ((m = FOR.exec(content))) {
     return { type: 'FOR', name: m[1], code: m[2].trim() };
   }
   if (/^END-?FOR\b/i.test(content)) return { type: 'END-FOR', code: '' };
@@ -104,9 +104,7 @@ export const parseCommand = (inner: string, tag: string): ParsedCommand => {
   if ((m = /^(?:EXEC\s+|!)([\s\S]+)$/i.exec(content))) {
     return { type: 'EXEC', code: m[1].trim() };
   }
-  if (
-    (m = new RegExp(`^ALIAS\\s+(${IDENT})\\s+([\\s\\S]+)$`, 'iu').exec(content))
-  ) {
+  if ((m = ALIAS.exec(content))) {
     return { type: 'ALIAS', name: m[1], code: m[2].trim() };
   }
   // `{{link + 1}}`, `{{image ? 'a' : 'b'}}`: data called like a command. What
@@ -139,7 +137,7 @@ export const resolveAlias = (
   aliases: Map<string, string>,
   tag: string,
 ): string => {
-  const m = new RegExp(`^\\s*\\*(${IDENT})\\s*$`, 'u').exec(inner);
+  const m = REFERENCE.exec(inner);
   if (!m) return inner;
   const command = aliases.get(m[1]);
   if (command === undefined) {
