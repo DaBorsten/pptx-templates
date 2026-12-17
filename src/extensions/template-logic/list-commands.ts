@@ -2,7 +2,7 @@ import { Buffer } from 'buffer';
 import { readFileSync } from '../../platform';
 import { loadZip } from '../limits';
 import { readText } from '../template-render/zip-text';
-import { DOMParser } from '@xmldom/xmldom';
+import { parseXml } from '../../helper/xml-parse-cache';
 import {
   isAltTextTemplate,
   isTableMarker,
@@ -56,7 +56,7 @@ export const listTemplateCommands = async (
   const commands: TemplateCommand[] = [];
   for (const { name, slide } of slides) {
     const xml = await readText(zip, name);
-    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const doc = parseXml(xml);
     const aliases = new Map<string, string>();
     const paragraphs = Array.from(
       doc.getElementsByTagName('a:p') as unknown as ArrayLike<Element>,

@@ -95,10 +95,15 @@ beforeAll(async () => {
  * A context with what browsers and Node have in common, nothing of Node's
  * own: a Node module or global the bundle still uses fails here.
  */
-const browserContext = ({ compressionStream = true } = {}) => {
+const browserContext = ({
+  compressionStream = true,
+  Inflate = DecompressionStream,
+} = {}) => {
   const context = vm.createContext({
     // browsers since 2023; older ones get JSZip's packing
-    ...(compressionStream ? { CompressionStream } : {}),
+    ...(compressionStream
+      ? { CompressionStream, DecompressionStream: Inflate }
+      : {}),
     console,
     setTimeout,
     clearTimeout,
@@ -280,8 +285,9 @@ test('renderDeck in the browser bundle renders the slides as in Node', async () 
   );
 
   const { api, bytes, parse } = browserContext();
+  const input = bytes(pptx);
   const inBrowser = await api.renderDeck(
-    bytes(pptx),
+    input,
     { ...parse(JSON.stringify(data)), logo: bytes(png) },
     {
       fonts: fonts.map((f) => ({ name: f.name, data: bytes(f.data) })),
@@ -317,16 +323,137 @@ test('renderDeck in the browser bundle renders the slides as in Node', async () 
   const zip = await JSZip.loadAsync(browserPptx);
   for (const name of Object.keys(zip.files).filter((n) => /\.xml$/.test(n))) {
     const magic = (
-      zip.files[name] as unknown as { _data: { compression: { magic: string } } }
+      zip.files[name] as unknown as {
+        _data: { compression: { magic: string } };
+      }
     )._data.compression.magic;
     expect({ name, magic }).toEqual({ name, magic: '\x08\x00' });
   }
 
   const report = await checkPptxInvariants(browserPptx);
   expect(report.errors).toEqual([]);
+
+  // Reusing the layout must still measure the current list and fonts.
+  const shorter = parse(JSON.stringify({ items: data.items.slice(0, 2) }));
+  // The generated template keeps the root's numbering, starting at slide2.xml.
+  const single = await api.renderDeck(input, shorter, {
+    slides: [2],
+    fonts: fonts.map((f) => ({ name: f.name, data: bytes(f.data) })),
+  });
+  const pages = [...(await partsOf(Buffer.from(single))).entries()].filter(
+    ([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name),
+  );
+  expect(pages).toHaveLength(1);
+  expect(textOf(pages[0][1])).toContain('Page 1 of 1');
+  await expect(api.renderDeck(input, shorter, { slides: [2] })).rejects.toThrow(
+    'no font to measure',
+  );
 }, 60000);
 
-test('without CompressionStream, JSZip packs the same parts', async () => {
+test('reusing a browser template respects edits, limits and parallel renders', async () => {
+  const { api, bytes, parse } = browserContext();
+  const source = await JSZip.loadAsync(
+    fs.readFileSync(`${templates}/SlideWithImages.pptx`),
+  );
+  const part = 'ppt/slides/slide1.xml';
+  const original = await source.file(part).async('string');
+  const make = async (label: string) => {
+    source.file(
+      part,
+      original.replace('<a:t>jpg</a:t>', `<a:t>${label} {{name}}</a:t>`),
+    );
+    return source.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+  };
+  const input = bytes(await make('Hello'));
+  const render = async (name: string) => {
+    const result = await api.renderDeck(
+      input,
+      parse(JSON.stringify({ name })),
+      { slides: [1] },
+    );
+    const zip = await JSZip.loadAsync(Buffer.from(result), {
+      checkCRC32: true,
+    });
+    return textOf(await zip.file('ppt/slides/slide3.xml').async('string'));
+  };
+  expect(await render('Ada')).toContain('Hello Ada');
+  await expect(
+    api.renderDeck(input, {}, { limits: { entries: 1 } }),
+  ).rejects.toThrow(/limits.entries/);
+  const [a, b] = await Promise.all([render('Éva'), render('Bob')]);
+  expect(a).toContain('Hello Éva');
+  expect(b).toContain('Hello Bob');
+  expect(await render('Ada')).toContain('Hello Ada');
+
+  // Same backing store and length, new template.
+  const edited = await make('Salut');
+  expect(edited.length).toBe(input.length);
+  input.set(edited);
+  expect(await render('Ada')).toContain('Salut Ada');
+}, 60000);
+
+test('a cached browser template is checked again for untrusted content', async () => {
+  const { api, bytes } = browserContext();
+  const source = await JSZip.loadAsync(
+    fs.readFileSync(`${templates}/EmptySlide.pptx`),
+  );
+  source.file('ppt/vbaProject.bin', 'macro');
+  const input = bytes(
+    await source.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }),
+  );
+  await api.renderDeck(input, {});
+  await expect(
+    api.renderDeck(input, {}, { untrustedTemplate: true }),
+  ).rejects.toThrow(/macros/);
+}, 60000);
+
+test('the browser keeps no template that is rejected or has much XML', async () => {
+  let inflated = 0;
+  class Inflate extends DecompressionStream {
+    constructor(format: ConstructorParameters<typeof DecompressionStream>[0]) {
+      super(format);
+      inflated++;
+    }
+  }
+  const { api, bytes } = browserContext({ Inflate });
+  /** Parts inflated by a second render of the same buffer. */
+  const again = async (
+    change: (zip: JSZip) => void,
+    options: Parameters<typeof renderDeck>[2] = {},
+  ) => {
+    const zip = await JSZip.loadAsync(
+      fs.readFileSync(`${templates}/EmptySlide.pptx`),
+    );
+    change(zip);
+    const input = bytes(
+      await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }),
+    );
+    const render = () =>
+      api.renderDeck(input, {}, options).catch((error: Error) => error.message);
+    const first = await render();
+    inflated = 0;
+    expect(typeof (await render())).toBe(typeof first);
+    return { parts: inflated, rejected: typeof first === 'string' };
+  };
+  expect(await again(() => undefined)).toEqual({ parts: 0, rejected: false });
+
+  const rejected = await again(
+    (zip) => void zip.file('ppt/vbaProject.bin', 'macro'),
+    { untrustedTemplate: true },
+  );
+  expect(rejected.rejected).toBe(true);
+  expect(rejected.parts).toBeGreaterThan(0);
+
+  const large = await again((zip) => {
+    for (let i = 0; i < 5; i++) {
+      zip.file(`ppt/extra${i}.xml`, `<a>${' '.repeat(1000 * 1000)}</a>`);
+    }
+  });
+  expect(large.rejected).toBe(false);
+  expect(large.parts).toBeGreaterThan(0);
+}, 60000);
+
+test('without native compression streams, JSZip packs the same parts', async () => {
   const pptx = await template();
   const fonts = fontFiles.map((name) => ({
     name,

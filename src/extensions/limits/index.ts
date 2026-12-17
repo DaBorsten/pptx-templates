@@ -108,6 +108,12 @@ export const assertZipLimits = (zip: JSZip, limits?: Limits): void => {
   }
 };
 
+/** Bytes of all XML parts of a loaded zip, by the zip headers. */
+export const xmlSizeOf = (zip: JSZip): number =>
+  Object.values(zip.files)
+    .filter((file) => XML_PART.test(file.name))
+    .reduce((sum, file) => sum + sizeOf(file), 0);
+
 /** `JSZip.loadAsync(content)`, then assertZipLimits. */
 export const loadZip = async (
   content: Parameters<typeof JSZip.loadAsync>[0],

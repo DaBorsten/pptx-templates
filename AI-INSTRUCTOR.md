@@ -1090,6 +1090,22 @@ as `module.exports = { euro: (n) => n.toFixed(2) + ' €' }`. It runs as code,
 so only pass files you trust. The exit code is `0` when the file was written,
 `1` when a tag failed and `2` for an invalid call or an unreadable file.
 
+#### Rendering the same template again
+
+On a server, pass the template's path, or read the file once and pass the
+same `Buffer` to every `renderDeck` call: that saves opening and parsing it
+each time, and passing the `Buffer` saves reading the file too. A file read
+into a new `Buffer` for each call counts as a new template.
+
+`renderDeck` then keeps the opened template in memory, up to 16 MiB as a
+file and 4 MiB of unpacked XML: for the 16 templates used last (4 MiB of XML
+together, usually 1 to 5 MB of memory each). One passed as a `Buffer` is
+dropped with the `Buffer`. It also keeps the
+compressed XML of the last render (1 MiB of input), which can include
+rendered text. The file is read and compared on every call, so a changed
+template takes effect at once, and limits and `untrustedTemplate` are checked
+every time.
+
 ### Listing the commands of a template
 
 `listTemplateCommands` reads a .pptx and returns every tag, slide by slide,
@@ -1565,6 +1581,24 @@ from the `buffer` package, and the files that use Node's `fs`, `zlib` and
 `crypto` are replaced by versions without them. No polyfill settings are
 needed.
 
+### Repeated previews
+
+Fetch the template once and pass the same `ArrayBuffer` or `Uint8Array`
+to each `renderDeck` call. For templates up to 16 MiB, with up to 4 MiB of
+unpacked XML, the browser keeps a private snapshot, the opened ZIP and
+caches of unpacked and parsed XML. Larger templates are loaded anew on every
+call, and one that `untrustedTemplate` rejects is not kept. The 16
+templates used last are kept, with up to 4 MiB of XML together. The bytes
+are compared on every call, so editing the buffer in place also works.
+Each render still checks its own limits and trust settings, evaluates the
+tags and measures the current data with the selected fonts.
+
+With native compression, the browser also keeps up to 512 XML and
+relationship parts from the last successful render (1 MiB of input in
+total) and their compressed bytes. Only byte-identical parts reuse their
+compression. These parts can include rendered text. Drop references to the
+template buffer when the preview closes to let the browser reclaim the cache.
+
 ### What works and what does not
 
 Everything `renderDeck` does in Node: tags, conditions and loops, `IMAGE`,
@@ -1722,11 +1756,10 @@ Error messages quote the template and the data. Show them with
   as in Node.
 - Loading JSZip in a page installs `setImmediate` on `window`, JSZip's
   polyfill for its own scheduling.
-- Packing the .pptx deflates with the browser's `CompressionStream`
-  (Chrome 103, Firefox 113, Safari 16.4); older browsers fall back to
-  JSZip's deflate, about four times slower. Reading the template goes
-  through JSZip, so a browser render still takes up to twice as long as in
-  Node. The slides are the same, the file's bytes may not be.
+- The browser uses `DecompressionStream` to read deflated parts and
+  `CompressionStream` to pack the .pptx. Each falls back to JSZip when
+  raw deflate is unavailable. The slides are the same as in Node, though
+  the ZIP bytes can differ.
 
 ## Shape Geometry
 

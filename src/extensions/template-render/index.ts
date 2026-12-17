@@ -15,6 +15,11 @@ import { budgetOf, shareBudget } from '../template-logic/budget';
 import { PptPaths } from '../../helper/ppt-paths';
 import { removeUnreachableParts, retargetSlideLinks } from './prune';
 import { generatePptx } from './zip-writer';
+import {
+  cachedTemplate,
+  forgetTemplate,
+  type CachedTemplate,
+} from './template-cache';
 import { readText } from './zip-text';
 import type {
   RenderTemplateOptions,
@@ -76,6 +81,7 @@ async function buildDeck(
   data: TemplateData,
   renderOptions: RenderTemplateOptions,
   select: SelectSlides,
+  pack = generatePptx,
 ): Promise<Buffer> {
   // Loaded here, through the package entry: upstream helpers import
   // src/index.ts, so loading automizer.ts or the template logic first (as
@@ -163,7 +169,7 @@ async function buildDeck(
     await removeUnreachableParts(zip);
     // HIDE-SLIDE has been applied
     await stripHideSlideTagsInDeck(zip, renderOptions);
-    return await generatePptx(zip);
+    return await pack(zip);
   } catch (error) {
     // Automizer wraps callback errors; the tag error is what users need
     if (error instanceof CallbackError && error.cause instanceof Error) {
@@ -267,7 +273,11 @@ export const countFlowPages = async (
  * The deck opened once for countFlowPages: layouts, masters and themes are
  * parsed once and shared by the counts of all its slides.
  */
-type CountDeck = { zip: JSZip; archive: ArchiveJszip };
+type CountDeck = {
+  zip: JSZip;
+  archive: ArchiveJszip;
+  countStyles?: CachedTemplate['countStyles'];
+};
 
 const openCountDeck = (content: Buffer, zip: JSZip): CountDeck => {
   const archive = new ArchiveJszip(content, { mode: 'jszip' });
@@ -307,6 +317,7 @@ const flowPagesOf = async (
       targetPath: slidePath,
       // no pictures: they do not change where the text goes
       countOnly: true,
+      countStyles: deck.countStyles,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -341,15 +352,26 @@ export const renderDeck = async (
 ): Promise<Buffer> => {
   const { slides, untrustedTemplate, ...renderOptions } = options;
   const content = await loadContent(pptx);
-  const zip = await loadZip(content, renderOptions.limits);
+  const file = typeof pptx === 'string' ? pptx : undefined;
+  const cached = await cachedTemplate(content, renderOptions.limits, file);
+  const zip = cached?.zip ?? (await loadZip(content, renderOptions.limits));
   if (untrustedTemplate) {
-    await assertSafeTemplate(
-      zip,
-      untrustedTemplate === true ? {} : untrustedTemplate,
-      renderOptions.allowedLinkSchemes,
-    );
+    try {
+      await assertSafeTemplate(
+        zip,
+        untrustedTemplate === true ? {} : untrustedTemplate,
+        renderOptions.allowedLinkSchemes,
+      );
+    } catch (error) {
+      forgetTemplate(content, file);
+      throw error;
+    }
   }
   const deck = openCountDeck(content, zip);
+  if (cached) {
+    deck.countStyles = cached.countStyles;
+    deck.archive.parseCache = cached.parseCache;
+  }
   return buildDeck(
     content,
     zip,
@@ -425,5 +447,6 @@ export const renderDeck = async (
       }
       return result;
     },
+    cached?.pack,
   );
 };

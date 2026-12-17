@@ -2,6 +2,8 @@ import fs from 'fs';
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { cloneDocument } from '../src/helper/xml-clone';
+import { parseXml } from '../src/helper/xml-parse-cache';
+import { MAX_DEPTH, parseXmlFast } from '../src/helper/xml-fast-parse';
 
 /**
  * cloneDocument stands in for parsing the same XML again (the parse cache
@@ -36,6 +38,8 @@ const scalars = (node: AnyNode): string =>
     [...new Set([...Object.keys(node), ...PROTOTYPE_SCALARS])]
       .filter((k) => k !== '_inc')
       .filter((k) => typeof node[k] !== 'object' || node[k] === null)
+      // links to no node: own or inherited null, both read as null
+      .filter((k) => !/^(first|last)Child$|Sibling$/.test(k) || node[k])
       .sort()
       .map((k) => [k, node[k]]),
   );
@@ -84,6 +88,12 @@ const difference = (
   if (ca.length !== cb.length) return `${at}: child count`;
   for (let i = 0; i < ca.length; i++) {
     if (cb[i].parentNode !== b) return `${at}/${i}: parentNode`;
+    if (
+      cb[i].previousSibling !== (cb[i - 1] ?? null) ||
+      cb[i].nextSibling !== (cb[i + 1] ?? null)
+    ) {
+      return `${at}/${i}: siblings`;
+    }
     const d = difference(ca[i], cb[i], docA, docB, `${at}/${i}`);
     if (d) return d;
   }
@@ -91,13 +101,21 @@ const difference = (
 };
 
 const expectSameAsParse = (xml: string, at: string) => {
+  expectSame(xml, at, (parse) => cloneDocument(parse()) as AnyNode);
+};
+
+const expectSame = (
+  xml: string,
+  at: string,
+  make: (parse: () => AnyNode) => AnyNode,
+) => {
   const parse = () =>
     new DOMParser().parseFromString(
       xml,
       'application/xml',
     ) as unknown as AnyNode;
   const parsed = parse();
-  const copy = cloneDocument(parse()) as AnyNode;
+  const copy = make(parse);
   expect(copy).toBeDefined();
   expect(difference(parsed, copy, parsed, copy, at)).toBeUndefined();
   for (const key of ['contentType', 'type', 'doctype']) {
@@ -159,4 +177,122 @@ test('cloneDocument: declaration, whitespace, default namespaces', () => {
   expect(cloneDocument(withComment)).toBeUndefined();
   const html = new DOMParser().parseFromString('<p/>', 'text/html');
   expect(cloneDocument(html)).toBeUndefined();
+});
+
+/** parseXmlFast gives the same document as xmldom, or leaves it to it. */
+const expectFastSame = (xml: string, at: string): boolean => {
+  const fast = parseXmlFast(xml) as unknown as AnyNode | undefined;
+  if (fast) expectSame(xml, at, () => fast);
+  return !!fast;
+};
+
+test('parseXmlFast gives what xmldom gives, for every template part', async () => {
+  const dir = `${__dirname}/pptx-templates`;
+  let fast = 0;
+  const left: string[] = [];
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.pptx'))) {
+    const zip = await JSZip.loadAsync(fs.readFileSync(`${dir}/${file}`));
+    for (const part of Object.keys(zip.files)) {
+      if (!/\.(xml|rels)$/.test(part)) continue;
+      const at = `${file}:${part}`;
+      const xml = await zip.file(part).async('string');
+      if (expectFastSame(xml.replace(/^\uFEFF/, ''), at)) fast++;
+      else left.push(at);
+    }
+  }
+  expect(fast).toBeGreaterThan(1000);
+  expect(left.length).toBeLessThan(fast / 50);
+}, 120_000);
+
+test.each([
+  '<a/>',
+  '<?xml version="1.0"?><a b = "1"/>',
+  `<a b='x "y"' c="&lt;&#65;&#x1F600;&quot;"> &amp;&gt;\r\n\t<b/>\u2028x</a>\r\n`,
+  '<a xmlns="urn:a" xmlns:p="urn:p"><p:b p:c="1" c="2"><d xmlns=""/></p:b></a>',
+  '<a xml:space="preserve" b="1\n2\t3"> </a >',
+  '<a\n  b="1"\n  c="2"\n>\n<b/>\n</a>',
+])('parseXmlFast gives what xmldom gives: %j', (xml) => {
+  expectFastSame(xml, xml);
+});
+
+test.each([
+  '',
+  'text',
+  '<a>',
+  '<a></b>',
+  '<a><b></a></b>',
+  '<a/><b/>',
+  '<a/>text',
+  '<a b="1" b="2"/>',
+  '<a b="1"c="2"/>',
+  '<a b=1/>',
+  '<a b/>',
+  '<a b="<"/>',
+  '<a>&nbsp;</a>',
+  '<a>&#0;</a>',
+  '<a>a & b</a>',
+  '<p:a/>',
+  '<a p:b="1"/>',
+  '<a xmlns:p="urn:p" xmlns:q="urn:p" p:b="1" q:b="2"/>',
+  '<a xmlns:xml="urn:x"/>',
+  '<a xmlns:p=""/>',
+  '<a><!-- c --></a>',
+  '<a><![CDATA[x]]></a>',
+  '<!DOCTYPE a [<!ENTITY e "x">]><a/>',
+  '<a><?pi x?></a>',
+  ' <?xml version="1.0"?><a/>',
+  '<?xml version="1.0" foo="1"?><a/>',
+  '<ä/>',
+  '<a><xmlns/></a>',
+  '<a>\uFFFD</a>',
+])('parseXmlFast leaves it to xmldom: %j', (xml) => {
+  expect(parseXmlFast(xml)).toBeUndefined();
+});
+
+test.each(['', '<!-- left to xmldom -->'])(
+  'parseXml stops at MAX_DEPTH levels: %j',
+  (comment) => {
+    const nested = (levels: number) =>
+      comment + '<a xmlns:q="u">'.repeat(levels) + '</a>'.repeat(levels);
+    const leaf = '<a xmlns:q="u"></a>';
+    const closed = (levels: number) => nested(levels).replace(leaf, '<a/>');
+    for (const make of [nested, closed]) {
+      expect(parseXml(make(MAX_DEPTH)).documentElement).toBeDefined();
+      expect(() => parseXml(make(MAX_DEPTH + 1))).toThrow(/levels deep/);
+    }
+    // siblings do not add up
+    expect(() =>
+      parseXml(`${comment}<r>${'<a><b/></a>'.repeat(1000)}</r>`),
+    ).not.toThrow();
+  },
+);
+
+test('parseXmlFast never accepts damaged XML xmldom reads differently', () => {
+  const base =
+    '<?xml version="1.0" encoding="UTF-8"?>\n<p:a xmlns:p="urn:p" xmlns:r="urn:r" ' +
+    'r:id="1" b="x&amp;y"><p:b>t &lt; u</p:b><c d=\'1\'/>\n</p:a>';
+  const inserts = ['<', '>', '/', '"', "'", '&', '=', ' ', ':', ';', 'a', '\n'];
+  let seed = 1;
+  const random = (n: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % n;
+  };
+  let accepted = 0;
+  for (let i = 0; i < 4000; i++) {
+    const at = random(base.length);
+    const xml =
+      base.slice(0, at) +
+      inserts[random(inserts.length)] +
+      base.slice(at + random(3));
+    const fast = parseXmlFast(xml) as unknown as AnyNode | undefined;
+    if (!fast) continue;
+    accepted++;
+    const problems: string[] = [];
+    const parsed = new DOMParser({
+      onError: (_level, message) => void problems.push(message),
+    }).parseFromString(xml, 'application/xml') as unknown as AnyNode;
+    expect([xml, problems]).toEqual([xml, []]);
+    expect(difference(parsed, fast, parsed, fast, xml)).toBeUndefined();
+  }
+  expect(accepted).toBeGreaterThan(100);
 });

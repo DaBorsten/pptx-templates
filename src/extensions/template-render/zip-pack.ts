@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import { readFast } from '../../helper/archive/jszip-fast-read';
 
 /** Raw deflate (no zlib header) of a part. */
-export type DeflateRaw = (content: Buffer) => Promise<Buffer>;
+export type DeflateRaw = (content: Buffer, name: string) => Promise<Buffer>;
 
 /**
  * Packs a JSZip into a .pptx, deflating with `deflateRaw` (Node's zlib in
@@ -210,7 +210,7 @@ const entryOf = async (
   const stored = COMPRESSED.test(file.name);
   return {
     name,
-    data: stored ? content : await deflateRaw(content),
+    data: stored ? content : await deflateRaw(content, file.name),
     method: stored ? 0 : 8,
     crc: crc32(content),
     size: content.length,

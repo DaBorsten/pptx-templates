@@ -252,6 +252,11 @@ export class TemplateRenderError extends Error {
   }
 }
 
+const expressions = new WeakMap<
+  EvaluateOptions['budget'],
+  Map<string, TemplateExpression>
+>();
+
 /** FOR iterations one renderer may run; nesting multiplies, so cap the total. */
 const MAX_LOOP_ITERATIONS = 200_000;
 
@@ -856,7 +861,7 @@ export class TemplateRenderer {
    */
   private compile(source: string, tag: string): Expr {
     try {
-      return this.withFlow(new TemplateExpression(source), tag);
+      return this.withFlow(this.expression(source), tag);
     } catch (error) {
       if (!this.handlesErrors) throw this.tagged(error, tag);
       return {
@@ -866,6 +871,19 @@ export class TemplateRenderer {
         },
       };
     }
+  }
+
+  /** Parsed once per deck: its slides share the budget. */
+  private expression(source: string): TemplateExpression {
+    const { budget } = this.evaluation;
+    let known = expressions.get(budget);
+    if (!known) expressions.set(budget, (known = new Map()));
+    let expression = known.get(source);
+    if (!expression) {
+      expression = new TemplateExpression(source);
+      known.set(source, expression);
+    }
+    return expression;
   }
 
   private compileStatements(source: string, tag: string): Statement[] {

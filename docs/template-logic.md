@@ -432,6 +432,22 @@ as `module.exports = { euro: (n) => n.toFixed(2) + ' €' }`. It runs as code,
 so only pass files you trust. The exit code is `0` when the file was written,
 `1` when a tag failed and `2` for an invalid call or an unreadable file.
 
+### Rendering the same template again
+
+On a server, pass the template's path, or read the file once and pass the
+same `Buffer` to every `renderDeck` call: that saves opening and parsing it
+each time, and passing the `Buffer` saves reading the file too. A file read
+into a new `Buffer` for each call counts as a new template.
+
+`renderDeck` then keeps the opened template in memory, up to 16 MiB as a
+file and 4 MiB of unpacked XML: for the 16 templates used last (4 MiB of XML
+together, usually 1 to 5 MB of memory each). One passed as a `Buffer` is
+dropped with the `Buffer`. It also keeps the
+compressed XML of the last render (1 MiB of input), which can include
+rendered text. The file is read and compared on every call, so a changed
+template takes effect at once, and limits and `untrustedTemplate` are checked
+every time.
+
 ## Listing the commands of a template
 
 `listTemplateCommands` reads a .pptx and returns every tag, slide by slide,

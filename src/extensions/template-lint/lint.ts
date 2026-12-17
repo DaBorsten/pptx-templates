@@ -2,7 +2,7 @@ import { Buffer } from 'buffer';
 import { readFileSync } from '../../platform';
 import { loadZip } from '../limits';
 import { readText } from '../template-render/zip-text';
-import { DOMParser } from '@xmldom/xmldom';
+import { parseXml } from '../../helper/xml-parse-cache';
 import { XmlDocument, XmlElement } from '../../types/xml-types';
 import {
   fixSmartQuotes,
@@ -120,12 +120,6 @@ const descendants = (
   Array.from(
     parent.getElementsByTagName(tagName) as unknown as ArrayLike<XmlElement>,
   );
-
-const parseXml = (xml: string): XmlDocument =>
-  new DOMParser().parseFromString(
-    xml,
-    'application/xml',
-  ) as unknown as XmlDocument;
 
 const shapeOf = (node: XmlElement): XmlElement | undefined => {
   for (

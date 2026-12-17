@@ -7,8 +7,10 @@ import { crc32Table, packPptx } from './zip-pack';
 export const generatePptx = (zip: JSZip): Promise<Buffer> =>
   packPptx(zip, deflateRaw, crc32);
 
+export const deflateRawSupported = (): boolean => true;
+
 // deflating runs on the thread pool, several parts at a time
-const deflateRaw = (content: Buffer): Promise<Buffer> =>
+export const deflateRaw = (content: Buffer): Promise<Buffer> =>
   new Promise((resolve, reject) =>
     zlib.deflateRaw(content, (error, result) =>
       error ? reject(error) : resolve(result),
@@ -16,7 +18,7 @@ const deflateRaw = (content: Buffer): Promise<Buffer> =>
   );
 
 /** zlib.crc32 where Node has it (20.15, 22.2), else a table. */
-const crc32 = (data: Buffer): number => {
+export const crc32 = (data: Buffer): number => {
   const native = (zlib as { crc32?: (data: Buffer) => number }).crc32;
   return native ? native(data) : crc32Table(data);
 };

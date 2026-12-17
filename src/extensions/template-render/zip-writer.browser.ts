@@ -1,6 +1,6 @@
 import { Buffer } from 'buffer';
 import JSZip from 'jszip';
-import { generateWithJszip, packPptx } from './zip-pack';
+import { crc32Table, generateWithJszip, packPptx } from './zip-pack';
 
 /**
  * Browser build of ./zip-writer.ts (chosen by the `browser` field of
@@ -12,7 +12,9 @@ import { generateWithJszip, packPptx } from './zip-pack';
 export const generatePptx = (zip: JSZip): Promise<Buffer> =>
   deflateRawSupported() ? packPptx(zip, deflateRaw) : generateWithJszip(zip);
 
-const deflateRawSupported = (): boolean => {
+export const crc32 = crc32Table;
+
+export const deflateRawSupported = (): boolean => {
   if (typeof CompressionStream !== 'function') return false;
   try {
     new CompressionStream('deflate-raw');
@@ -22,7 +24,7 @@ const deflateRawSupported = (): boolean => {
   }
 };
 
-const deflateRaw = async (content: Buffer): Promise<Buffer> => {
+export const deflateRaw = async (content: Buffer): Promise<Buffer> => {
   const stream = new CompressionStream('deflate-raw');
   const writer = stream.writable.getWriter();
   // not awaited: the readable side must be drained at the same time

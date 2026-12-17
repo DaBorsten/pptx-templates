@@ -14,6 +14,8 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
   disallowed content from the checks.
 - File-system template caches now distinguish ZIP limits. A previous render
   with looser limits could let a template through.
+- XML nested more than 256 levels deep is rejected: with a namespace declared
+  on every level, 1.4 MB of it blocked the process for 15 seconds.
 - The expression that exhausts a deck's evaluation budget now fails immediately.
   Speaker notes, flow measurement and output share the budget.
 
@@ -31,6 +33,16 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ### Performance
 
+- Browser renders use native raw deflate for reading templates where
+  available. Reusing the same template buffer across previews saves ZIP
+  loading, XML parsing and compression of unchanged parts.
+- `renderDeck` in Node also keeps opened templates, by path or by the `Buffer`
+  given: rendering a template again takes about half the time. The 16 used last are
+  kept, with up to 4 MiB of XML together.
+- OOXML parts are parsed and copied without xmldom's per-node checks, with the
+  same result; a template rendered for the first time takes about a quarter
+  less time. Other XML still goes through xmldom's parser.
+- Expressions are parsed once per deck instead of once per slide.
 - At most eight parts per deck are compressed concurrently. Template
   links, HTML links and pictures share one relationship ID counter per render.
 

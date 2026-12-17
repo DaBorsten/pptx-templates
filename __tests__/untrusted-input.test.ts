@@ -210,12 +210,64 @@ describe('zip bombs', () => {
     await expect(
       readFastAsync(forged.file('bomb.xml'), 'string'),
     ).rejects.toThrow(/inflates to more than the 4000 bytes/);
+    const oversized = await JSZip.loadAsync(
+      withFalseSize(content, 5 * 1024 * 1024),
+    );
+    await expect(
+      readFastAsync(oversized.file('bomb.xml'), 'string'),
+    ).rejects.toThrow(/size/);
 
     const honest = await JSZip.loadAsync(content);
     const text = await readFastAsync(honest.file('bomb.xml'), 'string');
     expect(text).toBe(await honest.file('bomb.xml').async('string'));
     const bytes = await readFastAsync(honest.file('bomb.xml'), 'nodebuffer');
     expect((bytes as Buffer).length).toBe(4 * 1024 * 1024);
+  });
+
+  test.each(['STORE', 'DEFLATE'] as const)(
+    'browser text reads preserve the original %s bytes for a later trust check',
+    async (compression) => {
+      const original = Buffer.from('\uFEFF<root>€</root>', 'utf16le');
+      const content = await new JSZip()
+        .file('part.xml', original)
+        .generateAsync({ type: 'nodebuffer', compression });
+      const file = (await JSZip.loadAsync(content)).file('part.xml');
+      await readFastAsync(file, 'string');
+      const copy = (await readFastAsync(file, 'nodebuffer')) as Buffer;
+      expect(copy).toEqual(original);
+      copy.fill(0);
+      expect(await readFastAsync(file, 'nodebuffer', false)).toEqual(original);
+    },
+  );
+
+  test('the browser reads a part with bytes after its deflate data, as Node does', async () => {
+    const padded = async (size?: number) => {
+      const content = await new JSZip()
+        .file('part.xml', '<a>€</a>'.repeat(1000))
+        .generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+      const zip = await JSZip.loadAsync(
+        size === undefined ? content : withFalseSize(content, size),
+      );
+      const file = zip.file('part.xml');
+      const data = (
+        file as unknown as {
+          _data: { compressedContent: Uint8Array; compressedSize: number };
+        }
+      )._data;
+      data.compressedContent = Buffer.concat([
+        data.compressedContent,
+        Buffer.alloc(4),
+      ]);
+      data.compressedSize += 4;
+      return file;
+    };
+    expect(await readFastAsync(await padded(), 'string')).toBe(
+      '<a>€</a>'.repeat(1000),
+    );
+    // the fallback keeps the limit of the header
+    await expect(readFastAsync(await padded(100), 'string')).rejects.toThrow(
+      /inflates to more than the 100 bytes/,
+    );
   });
 
   test('a long run of unclosed a:t tags is read in linear time', async () => {
