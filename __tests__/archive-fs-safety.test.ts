@@ -110,9 +110,16 @@ test('fs mode: a metadata change alone does not invalidate a completed deck', as
   const pres = fsAutomizer().loadRoot('threeSlidePres.pptx');
   const first = 'fs-metadata-first.pptx';
   await pres.write(first);
-  const file = path.join(outputDir, first);
+  const file = await fs.promises.open(path.join(outputDir, first), 'r');
+  let original: Buffer;
+  let stat: fs.Stats;
+  try {
+    original = await file.readFile();
+    stat = await file.stat();
+  } finally {
+    await file.close();
+  }
   // Simulate chmod on Unix, where ctime changes but mtime stays the same.
-  const stat = fs.statSync(file);
   stat.ctimeMs += 1000;
   const spy = jest.spyOn(platform, 'stat').mockResolvedValueOnce(stat);
   try {
@@ -121,7 +128,7 @@ test('fs mode: a metadata change alone does not invalidate a completed deck', as
     spy.mockRestore();
   }
   const copy = fs.readFileSync(path.join(outputDir, 'fs-metadata-copy.pptx'));
-  expect(copy.equals(fs.readFileSync(file))).toBe(true);
+  expect(copy.equals(original)).toBe(true);
 });
 
 test('fs mode: an image rel pointing outside the template is refused', async () => {
