@@ -1,7 +1,9 @@
+import type { Buffer } from 'buffer';
 import JSZip from 'jszip';
 import { posix } from 'path';
+import { SaxesParser } from 'saxes';
+import { readFastAsync } from '../../helper/archive/jszip-fast-read';
 import { assertLinkScheme } from '../link-scheme';
-import { readText } from '../template-render/zip-text';
 
 /**
  * renderDeck checks what the data adds (link schemes, escaping), but keeps
@@ -78,19 +80,6 @@ const ACTIVEX_PARTS = /(^|\/)activeX[^/]*(\.|\/|$)/i;
 const SAFE_ACTIONS =
   /^ppaction:\/\/(noaction|media|hlinksldjump|hlinkshowjump(\?.*)?|customshow(\?.*)?)$/i;
 
-const attribute = (tag: string, name: string): string | undefined => {
-  const match = new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`).exec(
-    tag,
-  );
-  if (!match) return undefined;
-  return (match[2] ?? match[3])
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
-};
-
 /** The part a `.rels` part belongs to: `a/_rels/b.xml.rels` → `a/b.xml`. */
 const sourceOf = (rels: string): string =>
   posix.join(
@@ -100,13 +89,12 @@ const sourceOf = (rels: string): string =>
 
 /** What kind of content a relationship brings, or undefined if harmless. */
 const featureOfRelationship = (
-  tag: string,
+  attributes: Record<string, string>,
   source: string,
   allowedLinkSchemes: string[],
 ): { feature: TemplateFeature; detail: string } | undefined => {
-  const type = attribute(tag, 'Type') ?? '';
-  const target = attribute(tag, 'Target') ?? '';
-  const external = attribute(tag, 'TargetMode') === 'External';
+  const { Type: type = '', Target: target = '', TargetMode } = attributes;
+  const external = TargetMode === 'External';
   if (MACRO_TYPES.test(type)) return { feature: 'macros', detail: target };
   if (ACTIVEX_TYPES.test(type)) return { feature: 'activeX', detail: target };
   if (ATTACHED_TEMPLATE_TYPE.test(type)) {
@@ -128,6 +116,20 @@ const featureOfRelationship = (
   } catch (error) {
     return { feature: 'links', detail: (error as Error).message };
   }
+};
+
+// Decode the original bytes before any lossy UTF-8 conversion of UTF-16 parts.
+const readXml = async (file: JSZip.JSZipObject): Promise<string> => {
+  const bytes =
+    ((await readFastAsync(file, 'nodebuffer', false)) as Buffer | undefined) ??
+    (await file.async('uint8array'));
+  const encoding =
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? 'utf-16le'
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? 'utf-16be'
+        : 'utf-8';
+  return new TextDecoder(encoding, { fatal: true }).decode(bytes);
 };
 
 /** Everything in the template that `allow` does not list. */
@@ -152,35 +154,54 @@ export const findTemplateRisks = async (
     if (MACRO_PARTS.test(name)) found('macros', name, 'VBA project');
     if (ACTIVEX_PARTS.test(name)) found('activeX', name, 'ActiveX control');
     if (!/\.(xml|rels|vml)$/i.test(name)) continue;
-    const xml = (await readText(zip, name)) ?? '';
-    if (/<!DOCTYPE/i.test(xml)) found('dtd', name, 'DTD');
-    if (name === '[Content_Types].xml') {
-      for (const [tag] of xml.matchAll(
-        /<(?:\w+:)?(?:Default|Override)\b[^>]*>/g,
-      )) {
-        const type = attribute(tag, 'ContentType') ?? '';
+    const xml = await readXml(zip.files[name]);
+    if (/<!DOCTYPE/i.test(xml)) {
+      found('dtd', name, 'DTD');
+      if (!allowed.has('dtd')) continue;
+    }
+    const relationships = /\.rels$/i.test(name);
+    const types = name === '[Content_Types].xml';
+    // Attribute names cannot contain character references. Skip parsing
+    // ordinary slides with no action attributes.
+    if (xml.includes('\0')) throw new Error(name + ': invalid XML encoding');
+    if (!relationships && !types && !/\saction\s*=/.test(xml)) continue;
+    const source = relationships ? sourceOf(name) : '';
+    // A DOM for an unused part with many small tags can exceed the heap.
+    // SAX retains only the open elements and resolves XML references for us.
+    const parser = new SaxesParser({ fileName: name, xmlns: false });
+    if (/\.vml$/i.test(name)) {
+      // Legacy VML can embed HTML with unclosed void elements such as <br>.
+      parser.on('error', (error) => {
+        if (
+          !/unexpected close tag|unclosed tag:|unmatched closing tag:/.test(
+            error.message,
+          )
+        )
+          throw error;
+      });
+    }
+    parser.on('opentag', ({ name: qname, attributes }) => {
+      const local = qname.slice(qname.lastIndexOf(':') + 1);
+      if (types && (local === 'Default' || local === 'Override')) {
+        const type = attributes.ContentType ?? '';
         if (/macroEnabled|vbaProject/i.test(type)) found('macros', name, type);
         if (/activeX/i.test(type)) found('activeX', name, type);
         if (/oleObject/i.test(type)) found('oleObjects', name, type);
-      }
-      continue;
-    }
-    if (name.endsWith('.rels')) {
-      const source = sourceOf(name);
-      for (const [tag] of xml.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)) {
-        const risk = featureOfRelationship(tag, source, allowedLinkSchemes);
+      } else if (relationships && local === 'Relationship') {
+        const risk = featureOfRelationship(
+          attributes,
+          source,
+          allowedLinkSchemes,
+        );
         if (risk) found(risk.feature, name, risk.detail);
+      } else {
+        const value = attributes.action;
+        if (value && !SAFE_ACTIONS.test(value)) {
+          found('actions', name, 'action ' + value);
+        }
       }
-      continue;
-    }
-    for (const [, , double, single] of xml.matchAll(
-      /\saction\s*=\s*("([^"]*)"|'([^']*)')/g,
-    )) {
-      const value = (double ?? single).replace(/&amp;/g, '&');
-      if (value && !SAFE_ACTIONS.test(value)) {
-        found('actions', name, `action ${value}`);
-      }
-    }
+    });
+    parser.write(xml).close();
   }
   return findings;
 };

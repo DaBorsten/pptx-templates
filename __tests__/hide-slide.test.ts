@@ -92,6 +92,22 @@ const keep = async (name: string, pptx: Buffer) => {
   expect(errors).toEqual([]);
 };
 
+test('notes share evaluation limits with each other and the rendered slides', async () => {
+  const input = await withNotes(
+    { 1: ['{{HIDE-SLIDE false}}', '{{HIDE-SLIDE false}}'] },
+    { 2: '<a:p><a:r><a:t>{{name}}</a:t></a:r></a:p>' },
+  );
+  const options = (evaluationSteps: number) => ({ limits: { evaluationSteps } });
+  await expect(isSlideHidden(input, 1, {}, options(1))).rejects.toThrow(
+    /evaluationSteps/,
+  );
+  await expect(renderDeck(input, { name: 'Ada' }, options(2))).rejects.toThrow(
+    /evaluationSteps/,
+  );
+  const result = await renderDeck(input, { name: 'Ada' }, options(3));
+  expect((await deck(result))[1].text).toBe('Ada');
+});
+
 test('renderDeck leaves out a slide whose HIDE-SLIDE condition is true', async () => {
   const pptx = await withNotes({
     2: '{{HIDE-SLIDE projects.length <= 2}}',

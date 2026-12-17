@@ -1,4 +1,5 @@
 import { XmlDocument, XmlElement } from '../../types/xml-types';
+import { XmlRelationshipHelper } from '../../helper/xml-relationship-helper';
 import { XmlHelper } from '../../helper/xml-helper';
 import { PptPaths } from '../../helper/ppt-paths';
 import IArchive from '../../interfaces/iarchive';
@@ -6,23 +7,7 @@ import { RootPresTemplate } from '../../interfaces/root-pres-template';
 import { RenderContext, TemplateRenderer } from './renderer';
 import { RenderTemplateOptions, TemplateData } from './types';
 import { loadSlideStyles } from '../text-flow';
-import { ExpressionBudget, newExpressionBudget } from './expression';
-
-/**
- * One budget per output archive: the slides of a deck share it, so a deck
- * cannot multiply the limit by its number of slides or flow() pages.
- * Keyed by the archive, nothing shared between Automizer instances.
- */
-const budgets = new WeakMap<IArchive, ExpressionBudget>();
-const budgetOf = (
-  archive: IArchive,
-  options?: RenderTemplateOptions,
-): ExpressionBudget => {
-  if (!budgets.has(archive)) {
-    budgets.set(archive, newExpressionBudget(options?.limits));
-  }
-  return budgets.get(archive);
-};
+import { budgetOf } from './budget';
 
 /** What slide.modify() passes as second argument (a Slide/Master/Layout). */
 type PartContext = {
@@ -79,7 +64,18 @@ export const renderTemplate =
           ))
         : Promise.resolve(undefined);
 
+    // All writers in this render append to the same relationships part.
+    // Scan it only once, including existing rId<n>-created entries.
+    let lastId: number | undefined;
+    const nextRelId = (root: XmlElement): string => {
+      lastId ??= XmlRelationshipHelper.getMaxId(
+        root.getElementsByTagName('Relationship'),
+        'Id',
+      );
+      return 'rId' + ++lastId + '-created';
+    };
     const renderContext: RenderContext = {
+      nextRelId,
       relations,
       images: async () => {
         if (!part?.targetArchive || !part.targetTemplate || !relsPath) {
@@ -90,6 +86,7 @@ export const renderTemplate =
           template: part.targetTemplate,
           relsPath,
           relations: await relations(),
+          nextRelId,
           styles,
         };
       },

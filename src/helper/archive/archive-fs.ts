@@ -19,7 +19,7 @@ import {
   makeDirIfNotExists,
 } from '../file-helper';
 import { compressFolder, extractToFolder } from '../jszip-helper';
-import { assertZipLimits } from '../../extensions/limits';
+import { assertZipLimits, limitsOf } from '../../extensions/limits';
 
 export default class ArchiveFs extends Archive implements IArchive {
   archive: boolean;
@@ -126,8 +126,22 @@ export default class ArchiveFs extends Archive implements IArchive {
     const info = FileHelper.getFileInfo(file);
     // the same file name in another folder, or an edited file, is another template
     const stat = exists(file) ? fs.statSync(file) : undefined;
+    // Only reuse an extraction validated with the same effective ZIP limits.
+    const { entries, xmlPartSize, xmlTotalSize, totalSize } = limitsOf(
+      this.params.limits,
+    );
     const key = fs
-      .sha256(path.resolve(file) + '|' + stat?.size + '|' + stat?.mtimeMs)
+      .sha256(
+        [
+          path.resolve(file),
+          stat?.size,
+          stat?.mtimeMs,
+          entries,
+          xmlPartSize,
+          xmlTotalSize,
+          totalSize,
+        ].join('|'),
+      )
       .slice(0, 16);
     this.templateDir = this.templatesDir + info.base + '-' + key + '/';
     return this.templateDir;
@@ -212,7 +226,58 @@ export default class ArchiveFs extends Archive implements IArchive {
     this.buffer.delete(file);
   }
 
+  private completed?: Promise<{ file: string; stat: fs.Stats }>;
+
   async output(location: string, params: AutomizerParams): Promise<void> {
+    if (!this.params.cleanupWorkDir) {
+      return this.writeOutput(location, params);
+    }
+
+    // Finalization runs once. After cleanup the complete archive is on
+    // disk only. Reuse that file without retaining a large deck in memory.
+    const destination = path.resolve(location);
+    if (!this.completed) {
+      this.completed = this.writeOutput(destination, params)
+        .then(async () => ({
+          file: destination,
+          stat: await fs.stat(destination),
+        }))
+        .catch((error) => {
+          // A failed compression leaves the work directory available for retry.
+          this.completed = undefined;
+          throw error;
+        });
+      await this.completed;
+      await this.cleanupWorkDir();
+      return;
+    }
+    const { file, stat } = await this.completed;
+    const current = await fs.stat(file);
+    if (
+      current.dev !== stat.dev ||
+      current.ino !== stat.ino ||
+      current.size !== stat.size ||
+      current.mtimeMs !== stat.mtimeMs
+    ) {
+      throw new Error('The previous presentation changed after cleanup: ' + file);
+    }
+    if (file === destination) return;
+
+    // Replace a destination only after a complete copy, without following
+    // an existing symlink at the destination.
+    const temp = destination + '.' + fs.randomUUID();
+    try {
+      await fs.copyFile(file, temp);
+      await fs.rename(temp, destination);
+    } finally {
+      await fs.rm(temp, { force: true });
+    }
+  }
+
+  private async writeOutput(
+    location: string,
+    params: AutomizerParams,
+  ): Promise<void> {
     await this.ensureOpen();
     await this.writeBuffer(this);
     this.setOptions(params);
@@ -222,10 +287,6 @@ export default class ArchiveFs extends Archive implements IArchive {
     }
 
     await compressFolder(this.workDir, location, this.options);
-
-    if (this.params.cleanupWorkDir === true) {
-      await this.cleanupWorkDir();
-    }
   }
 
   async cleanupWorkDir(): Promise<void> {

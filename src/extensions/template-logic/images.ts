@@ -5,7 +5,6 @@ import IArchive from '../../interfaces/iarchive';
 import { RootPresTemplate } from '../../interfaces/root-pres-template';
 import { XmlElement } from '../../types/xml-types';
 import { XmlHelper } from '../../helper/xml-helper';
-import { XmlRelationshipHelper } from '../../helper/xml-relationship-helper';
 import { PptPaths } from '../../helper/ppt-paths';
 import { imageDimensions } from '../../helper/image-dimensions';
 import { ContentTypeExtension } from '../../enums/content-type-map';
@@ -47,6 +46,7 @@ export type ImageTarget = {
   template: RootPresTemplate;
   relsPath: string;
   relations: XmlElement;
+  nextRelId: (root: XmlElement) => string;
   /** Highest shape id handed out so far in this render. */
   lastShapeId?: number;
   /** Layout and master of the slide, for placeholders without own size. */
@@ -56,6 +56,7 @@ export type ImageTarget = {
 type Frame = { x: number; y: number; cx: number; cy: number };
 
 type LoadedImage = {
+  ratio: number;
   spec: TemplateImage;
   content: Buffer;
   extension: string;
@@ -147,7 +148,8 @@ export const loadImage = (value: unknown, imageRoot?: string): LoadedImage => {
       'IMAGE: "data" must be a Buffer, a data URL, base64 or a file path',
     );
   }
-  extension ??= sniffExtension(content);
+  const sniffed = sniffExtension(content);
+  extension ??= sniffed;
 
   if (!extension || !SUPPORTED.includes(extension)) {
     throw new Error(
@@ -155,7 +157,6 @@ export const loadImage = (value: unknown, imageRoot?: string): LoadedImage => {
     );
   }
   // the bytes decide: a data URL or `extension` may name another type
-  const sniffed = sniffExtension(content);
   if (!sniffed) {
     throw new Error(`IMAGE: the data is not a ${extension} picture`);
   }
@@ -204,7 +205,20 @@ export const loadImage = (value: unknown, imageRoot?: string): LoadedImage => {
   }
   // Fails early on a bad shape or radius; the real size comes with the slot.
   geometryFor(spec, { cx: 1, cy: 1 });
-  return { spec, content, extension };
+  // A signature alone does not establish that there is an image header.
+  const { width, height } = imageDimensions(content);
+  if (
+    !width ||
+    !height ||
+    (sniffed === 'png' &&
+      (content.length < 33 ||
+        content.readUInt32BE(8) !== 13 ||
+        width > 0x7fffffff ||
+        height > 0x7fffffff))
+  ) {
+    throw new Error('IMAGE: invalid ' + extension + ' dimensions or header');
+  }
+  return { spec, content, extension, ratio: width / height };
 };
 
 const geometryFor = (spec: TemplateImage, size: { cx: number; cy: number }) => {
@@ -256,20 +270,9 @@ const shapeFrame = (shape: XmlElement): Frame | undefined => {
   };
 };
 
-/** Width / height of the picture; 1 if its dimensions are unknown. */
-const aspectRatio = (image: LoadedImage): number => {
-  try {
-    const { width, height } = imageDimensions(image.content);
-    if (width > 0 && height > 0) return width / height;
-  } catch {
-    // Unknown dimensions: square
-  }
-  return 1;
-};
-
 /** Size in EMU: explicit cm, the other side from the aspect ratio, else fit. */
 const imageSize = (image: LoadedImage, slot: Frame) => {
-  const ratio = aspectRatio(image);
+  const { ratio } = image;
   const { width, height } = image.spec;
   if (width && height) {
     return { cx: width * EMU_PER_CM, cy: height * EMU_PER_CM };
@@ -308,11 +311,7 @@ const mediaFile = async (
 
 const addRelation = (target: ImageTarget, file: string): string => {
   const root = target.relations;
-  const id = `rId${XmlRelationshipHelper.getMaxId(
-    root.getElementsByTagName('Relationship'),
-    'Id',
-    true,
-  )}`;
+  const id = target.nextRelId(root);
   const attributes = {
     Id: id,
     Type: REL_TYPE_IMAGE,
@@ -718,7 +717,7 @@ export const fillWithImage = async (
 
   const doc = shape.ownerDocument;
   const relId = addRelation(target, await mediaFile(target, image));
-  const ratio = aspectRatio(image);
+  const { ratio } = image;
   const crop = coverCrop(ratio, size);
   let holder = shape;
   let replaced: string[] = [];

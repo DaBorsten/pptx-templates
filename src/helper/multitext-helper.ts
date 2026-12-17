@@ -48,7 +48,11 @@ export class MultiTextHelper {
   private document: XmlDocument;
   private relationElement?: XmlElement;
 
-  constructor(element: XmlElement, relationElement?: XmlElement) {
+  constructor(
+    element: XmlElement,
+    relationElement?: XmlElement,
+    private readonly nextRelId?: (root: XmlElement) => string,
+  ) {
     this.element = element;
     this.document = element.ownerDocument;
     this.relationElement = relationElement;
@@ -572,10 +576,19 @@ export class MultiTextHelper {
     relation: XmlElement,
     relData: { Id: string; Target: string; Type: string; TargetMode?: string },
   ): string {
-    const relNodes = relation.getElementsByTagName('Relationship');
-    const maxId = XmlRelationshipHelper.getMaxId(relNodes, 'Id', true);
-
-    const newRelId = `rId${maxId}-created`;
+    const root =
+      relation.tagName === 'Relationships'
+        ? relation
+        : (relation.ownerDocument.documentElement as unknown as XmlElement);
+    const newRelId = this.nextRelId
+      ? this.nextRelId(root)
+      : 'rId' +
+        XmlRelationshipHelper.getMaxId(
+          root.getElementsByTagName('Relationship'),
+          'Id',
+          true,
+        ) +
+        '-created';
 
     const newRel = relation.ownerDocument.createElement('Relationship');
     newRel.setAttribute('Id', newRelId);
@@ -583,7 +596,7 @@ export class MultiTextHelper {
       if (value) newRel.setAttribute(key, XmlHelper.sanitizeAttr(value));
     });
 
-    relNodes.item(0).parentNode.appendChild(newRel);
+    root.appendChild(newRel);
 
     return newRelId;
   }

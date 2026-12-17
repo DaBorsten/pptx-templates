@@ -27,10 +27,21 @@ export const packPptx = async (
 ): Promise<Buffer> => {
   const names = partNames(zip);
 
-  // all at once: deflating runs on the thread pool, several parts at a time
-  const entries = await Promise.all(
-    names.map((name) => entryOf(zip.files[name], deflateRaw, crc32)),
-  );
+  // Each outstanding zlib stream holds native buffers, even when it is
+  // waiting for a worker. Bound the number of open streams per deck.
+  const entries = new Array<Entry>(names.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < names.length) {
+      const index = next++;
+      entries[index] = await entryOf(
+        zip.files[names[index]],
+        deflateRaw,
+        crc32,
+      );
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, names.length) }, worker));
 
   const size = entries.reduce(
     (sum, e) => sum + 30 + e.name.length + e.data.length,

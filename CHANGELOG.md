@@ -6,6 +6,34 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+### Security
+
+- `checkTemplate` and `untrustedTemplate` use the event-based XML parser
+  `saxes` to check attributes in UTF-8 and BOM-marked UTF-16 parts without
+  building a DOM. Character references could hide external files and other
+  disallowed content from the checks.
+- File-system template caches now distinguish ZIP limits. A previous render
+  with looser limits could let a template through.
+- The expression that exhausts a deck's evaluation budget now fails immediately.
+  Speaker notes, flow measurement and output share the budget.
+
+### Fixed
+
+- After file-system cleanup, subsequent `write()` calls reuse the first
+  completed file. Keep it in place and unchanged until the last write.
+- `renderDeck` respects the presentation order after slides are rearranged,
+  including slides with Strict OOXML relationships.
+  Numeric LINK and HTML targets resolve to output positions even when a
+  slide part happens to have the requested number.
+- `flow()` counts all pages when the function name contains XML character
+  references. IMAGE rejects truncated signatures and zero dimensions while
+  allowing padding between JPEG segments.
+
+### Performance
+
+- At most eight parts per deck are compressed concurrently. Template
+  links, HTML links and pictures share one relationship ID counter per render.
+
 ## [0.6.0] - 2026-12-11
 
 ### Changed

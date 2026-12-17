@@ -3,6 +3,8 @@ import * as os from 'os';
 import * as path from 'path';
 import JSZip from 'jszip';
 import Automizer from '../src/automizer';
+import { NullLogger } from '../src/helper/logger';
+import * as platform from '../src/platform';
 import { compressFolder } from '../src/helper/jszip-helper';
 
 const templates = `${__dirname}/pptx-templates`;
@@ -52,6 +54,75 @@ const fsAutomizer = (baseDir = path.join(tmp, 'cache')) =>
   });
 
 const traversal = '../media/../../../../../../../../secret.jpg';
+
+test('fs mode: a cached template must meet the current ZIP limits', async () => {
+  const file = 'threeSlidePres.pptx';
+  const baseDir = path.join(tmp, 'cache');
+  await fsAutomizer(baseDir).loadRoot(file).write('fs-cache-limits.pptx');
+  for (const limits of [{ entries: 2 }, { xmlPartSize: 128 }]) {
+    const pres = new Automizer({
+      templateDir: templates,
+      outputDir,
+      verbosity: 0,
+      limits,
+      archiveType: { mode: 'fs', baseDir },
+    }).loadRoot(file);
+    await expect(pres.write('fs-cache-limits.pptx')).rejects.toThrow(
+      'limits.' + Object.keys(limits)[0],
+    );
+  }
+});
+
+test('fs mode: another write after cleanup produces the complete deck', async () => {
+  const pres = fsAutomizer()
+    .loadRoot('threeSlidePres.pptx')
+    .load('threeSlidePres.pptx', 'src')
+    .addSlide('src', 2);
+  const one = 'fs-repeat-first.pptx';
+  const two = 'fs-repeat-second.pptx';
+  await pres.write(one);
+  await pres.write(two);
+  const read = (file: string) => fs.readFileSync(path.join(outputDir, file));
+  const zip = await JSZip.loadAsync(read(two));
+  expect(await zip.file('ppt/slides/slide4.xml').async('string')).toContain(
+    'Slide 2',
+  );
+  expect(read(two).equals(read(one))).toBe(true);
+  await pres.write(one);
+  expect(read(two).equals(read(one))).toBe(true);
+});
+
+test('fs mode: retry a failed write and refuse to reuse a changed output', async () => {
+  const pres = new Automizer({
+    templateDir: templates,
+    outputDir: tmp,
+    archiveType: { mode: 'fs', baseDir: path.join(tmp, 'cache') },
+    logger: new NullLogger(),
+  }).loadRoot('threeSlidePres.pptx');
+  await expect(pres.write('missing/out.pptx')).rejects.toThrow(/ENOENT/);
+  await pres.write('first.pptx');
+  fs.writeFileSync(path.join(tmp, 'first.pptx'), 'changed');
+  await expect(pres.write('other.pptx')).rejects.toThrow(/changed/);
+  expect(fs.existsSync(path.join(tmp, 'other.pptx'))).toBe(false);
+});
+
+test('fs mode: a metadata change alone does not invalidate a completed deck', async () => {
+  const pres = fsAutomizer().loadRoot('threeSlidePres.pptx');
+  const first = 'fs-metadata-first.pptx';
+  await pres.write(first);
+  const file = path.join(outputDir, first);
+  // Simulate chmod on Unix, where ctime changes but mtime stays the same.
+  const stat = fs.statSync(file);
+  stat.ctimeMs += 1000;
+  const spy = jest.spyOn(platform, 'stat').mockResolvedValueOnce(stat);
+  try {
+    await pres.write('fs-metadata-copy.pptx');
+  } finally {
+    spy.mockRestore();
+  }
+  const copy = fs.readFileSync(path.join(outputDir, 'fs-metadata-copy.pptx'));
+  expect(copy.equals(fs.readFileSync(file))).toBe(true);
+});
 
 test('fs mode: an image rel pointing outside the template is refused', async () => {
   const evil = await evilTemplate(

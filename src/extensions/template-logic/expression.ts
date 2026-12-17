@@ -181,7 +181,7 @@ const MAX_OUTPUT = 20_000_000;
 export type ExpressionBudget = { steps: number; output: number };
 // Only set during a synchronous evaluate() and restored after it, so
 // concurrent Automizer instances never see each other's budget.
-let budget: ExpressionBudget | undefined;
+let budget: (ExpressionBudget & { shared?: ExpressionBudget }) | undefined;
 
 /**
  * A budget for many evaluate() calls: a template's expressions each have
@@ -298,16 +298,9 @@ export class TemplateExpression {
     options: EvaluateOptions | boolean = {},
   ): unknown {
     const shared = typeof options === 'object' ? options.budget : undefined;
-    if (shared && (shared.steps < 0 || shared.output < 0)) {
-      this.fail(
-        'The template has used up its evaluation steps or output ' +
-          '(too many or too large loops); raise limits.evaluationSteps or ' +
-          'limits.evaluationOutput if you trust it',
-      );
-    }
+    if (shared && shared.output < 0) this.exhausted();
     const outer = budget;
-    const own: ExpressionBudget = { steps: MAX_STEPS, output: MAX_OUTPUT };
-    budget = own;
+    budget = { steps: MAX_STEPS, output: MAX_OUTPUT, shared };
     try {
       return this.evaluateNode(
         this.ast,
@@ -316,11 +309,15 @@ export class TemplateExpression {
       );
     } finally {
       budget = outer;
-      if (shared) {
-        shared.steps -= MAX_STEPS - own.steps;
-        shared.output -= MAX_OUTPUT - own.output;
-      }
     }
+  }
+
+  private exhausted(): never {
+    this.fail(
+      'The template has used up its evaluation steps or output ' +
+        '(too many or too large loops); raise limits.evaluationSteps or ' +
+        'limits.evaluationOutput if you trust it',
+    );
   }
 
   /**
@@ -825,6 +822,7 @@ export class TemplateExpression {
     options: EvaluateOptions,
   ): unknown {
     const evaluate = (n: Node) => this.evaluateNode(n, scope, options);
+    if (budget?.shared && --budget.shared.steps < 0) this.exhausted();
     if (budget && --budget.steps < 0) {
       this.fail(`More than ${MAX_STEPS} evaluation steps`);
     }
@@ -856,7 +854,12 @@ export class TemplateExpression {
           ) {
             return undefined;
           }
-          fn = this.getMember(thisArg, evaluate(node.callee.property), options);
+          fn = this.getMember(
+            thisArg,
+            evaluate(node.callee.property),
+            options,
+            true,
+          );
         } else {
           fn = evaluate(node.callee);
         }
@@ -1006,6 +1009,7 @@ export class TemplateExpression {
         if (typeof item === 'string') size += item.length;
       }
     }
+    if (budget.shared && (budget.shared.output -= size) < 0) this.exhausted();
     budget.output -= size;
     if (budget.output < 0) {
       this.fail(`More than ${MAX_OUTPUT} characters or list items produced`);
@@ -1040,6 +1044,7 @@ export class TemplateExpression {
     object: unknown,
     property: unknown,
     options: EvaluateOptions,
+    directCall = false,
   ): unknown {
     const key = this.checkKey(property);
     if (object === null || object === undefined) return undefined;
@@ -1059,7 +1064,8 @@ export class TemplateExpression {
     }
     // Passed to a native callback (`list.map(''.match, text)`), these would
     // run without checkCall; the wrapper checks every call.
-    if (GUARDED_CALLS.includes(value)) {
+    // A direct member call already checks and charges the result once.
+    if (!directCall && GUARDED_CALLS.includes(value)) {
       const fn = value as (...args: unknown[]) => unknown;
       // eslint-disable-next-line @typescript-eslint/no-this-alias
       const self = this;

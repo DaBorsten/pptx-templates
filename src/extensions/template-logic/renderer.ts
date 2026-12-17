@@ -5,7 +5,6 @@ import {
 } from '../../helper/xml-find';
 import { XmlDocument, XmlElement } from '../../types/xml-types';
 import { XmlHelper } from '../../helper/xml-helper';
-import { XmlRelationshipHelper } from '../../helper/xml-relationship-helper';
 import { MultiTextHelper } from '../../helper/multitext-helper';
 import { HtmlToMultiTextHelper } from '../../helper/html-to-multitext-helper';
 import { RenderTemplateOptions, TemplateData } from './types';
@@ -34,6 +33,7 @@ import { assertLinkScheme, runWithLinkSchemes } from '../link-scheme';
 
 /** Access to the slide beyond its XML, resolved on first use. */
 export type RenderContext = {
+  nextRelId: (root: XmlElement) => string;
   /** The slide's <Relationships> element (LINK, HTML links, IMAGE). */
   relations?: () => Promise<XmlElement | undefined>;
   /** Archive + root template to write media files to (IMAGE). */
@@ -293,7 +293,7 @@ export class TemplateRenderer {
   constructor(
     data: TemplateData,
     private readonly options: RenderTemplateOptions = {},
-    private readonly context: RenderContext = {},
+    private readonly context: RenderContext,
   ) {
     const syntax = tagSyntax(options);
     this.opening = syntax.opening;
@@ -1481,7 +1481,7 @@ export class TemplateRenderer {
       ? html
       : `<html><body>${html}</body></html>`;
     runWithLinkSchemes(this.options.allowedLinkSchemes, () =>
-      new MultiTextHelper(host, relations).run(
+      new MultiTextHelper(host, relations, this.context.nextRelId).run(
         new HtmlToMultiTextHelper().run(document),
       ),
     );
@@ -1519,11 +1519,7 @@ export class TemplateRenderer {
       relations.tagName === 'Relationships'
         ? relations
         : (relations.ownerDocument.documentElement as unknown as XmlElement);
-    const id = `rId${XmlRelationshipHelper.getMaxId(
-      root.getElementsByTagName('Relationship'),
-      'Id',
-      true,
-    )}`;
+    const id = this.context.nextRelId(root);
     const rel = root.ownerDocument.createElement('Relationship');
     rel.setAttribute('Id', id);
     rel.setAttribute(

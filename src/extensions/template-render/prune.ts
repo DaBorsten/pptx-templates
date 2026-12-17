@@ -86,7 +86,6 @@ export const retargetSlideLinks = async (
     const relation = presRels.find((r) => r.id === id);
     return relation && resolveTarget(presentation, relation.target);
   });
-  const outputSlides = new Set(slides);
   const slideNumber = (target: string | undefined) =>
     Number(/slide(\d+)\.xml$/.exec(target ?? '')?.[1]);
   const isSlideLink = (tag: string) =>
@@ -112,7 +111,6 @@ export const retargetSlideLinks = async (
     const result = rels.replace(RELATIONSHIP, (tag) => {
       if (!isSlideLink(tag)) return tag;
       const target = resolveTarget(slide, attribute(tag, 'Target') ?? '');
-      if (outputSlides.has(target)) return tag;
       const id = attribute(tag, 'Id');
       let to: string | undefined;
       if (own.has(id)) {
@@ -122,6 +120,7 @@ export const retargetSlideLinks = async (
           return '';
         }
       } else {
+        // New links always name a position, even if a part has the same number.
         const number = slideNumber(target);
         to = slides[number - 1];
         if (!to) {
