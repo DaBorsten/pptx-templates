@@ -23,7 +23,6 @@ import { SlideLayoutNotFoundError } from '../errors';
 
 export class Slide extends HasShapes implements ISlide {
   targetType: ShapeTargetType = 'slide';
-  private targetLayoutId: number;
 
   constructor(params: {
     presentation: IPresentationProps;
@@ -135,7 +134,6 @@ export class Slide extends HasShapes implements ISlide {
       }
 
       if (targetLayoutId) {
-        this.targetLayoutId = targetLayoutId;
         const slideLayouts = new XmlRelationshipHelper(slideRelXml)
           .readTargets()
           .getTargetsByPrefix('../slideLayouts/slideLayout');
