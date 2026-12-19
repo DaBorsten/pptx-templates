@@ -10,8 +10,8 @@ const root = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
 const rel = file && path.relative(root, path.resolve(root, file)).split(path.sep).join('/');
 if (rel?.startsWith('src/extensions/') && rel.endsWith('.ts')) {
   spawnSync(
-    process.execPath,
-    [path.join(root, 'node_modules/prettier/bin/prettier.cjs'), '--config', '.prettierrc', '--write', '--log-level', 'warn', rel],
+    'bun',
+    ['fmt', '--no-script', '--log-level', 'warn', rel],
     { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] },
   );
 }

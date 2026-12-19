@@ -14,7 +14,11 @@ import {
 } from '../types/modify-types';
 import ModifyTextHelper from '../helper/modify-text-helper';
 import { ModifyColorHelper } from '../index';
-import { XmlDocument, XmlElement, XmlElementCollection } from '../types/xml-types';
+import {
+  XmlDocument,
+  XmlElement,
+  XmlElementCollection,
+} from '../types/xml-types';
 import { GeneralHelper } from '../helper/general-helper';
 
 export class ModifyTable {

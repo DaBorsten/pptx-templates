@@ -112,7 +112,6 @@ export class MultiTextHelper {
             }
           }
         }
-
       }
     }
 
@@ -137,7 +136,9 @@ export class MultiTextHelper {
       const isTableCell = this.element.tagName === 'a:tc';
 
       // Table cell text lives in DrawingML (`a:*`), shape text in PresentationML (`p:*`)
-      txBody = this.document.createElement(isTableCell ? 'a:txBody' : 'p:txBody');
+      txBody = this.document.createElement(
+        isTableCell ? 'a:txBody' : 'p:txBody',
+      );
       this.element.appendChild(txBody);
     }
 
@@ -566,7 +567,7 @@ export class MultiTextHelper {
       // If it's a string but doesn't end with .xml, assume it's a slide number
       formattedTarget = `slide${target}.xml`;
     }
-    return formattedTarget
+    return formattedTarget;
   }
 
   /**

@@ -15,12 +15,7 @@ export type XmlElementParams = {
  * Required to insert new children at a valid position: a wrong sequence
  * makes PowerPoint ask to repair the file.
  */
-const LINE_FILL_TAGS = [
-  'a:noFill',
-  'a:solidFill',
-  'a:gradFill',
-  'a:pattFill',
-];
+const LINE_FILL_TAGS = ['a:noFill', 'a:solidFill', 'a:gradFill', 'a:pattFill'];
 const LINE_DASH_TAGS = ['a:prstDash', 'a:custDash'];
 const LINE_AFTER_DASH_TAGS = [
   'a:round',
@@ -213,7 +208,11 @@ export default class XmlElements {
     this.processList(txBody, list, 0);
   }
 
-  processList(txBody: XmlElement, items: BulletListContent, level: number): void {
+  processList(
+    txBody: XmlElement,
+    items: BulletListContent,
+    level: number,
+  ): void {
     items.forEach((item) => {
       if (Array.isArray(item)) {
         this.processList(txBody, item, level + 1);
@@ -457,8 +456,7 @@ export default class XmlElements {
   shapeProperties() {
     const spPr = this.document.createElement('c:spPr');
     const parentTag = (this.element as XmlElement).nodeName;
-    const order =
-      parentTag === 'c:dPt' ? C_DPT_CHILD_ORDER : C_SER_CHILD_ORDER;
+    const order = parentTag === 'c:dPt' ? C_DPT_CHILD_ORDER : C_SER_CHILD_ORDER;
     XmlHelper.insertInSchemaOrder(this.element as XmlElement, spPr, order);
   }
 

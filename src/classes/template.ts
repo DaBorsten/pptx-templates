@@ -348,9 +348,8 @@ export class OutputTemplate extends Template implements RootPresTemplate {
 
     // Lazy import: pptxgenjs is a heavy dependency that pure
     // "modify existing pptx" runs never need.
-    const { default: GeneratePptxGenJs } = await import(
-      '../helper/generate/generate-pptxgenjs'
-    );
+    const { default: GeneratePptxGenJs } =
+      await import('../helper/generate/generate-pptxgenjs');
     this.generator = new GeneratePptxGenJs(this.automizer, this.slides);
     await this.generator.generateSlides();
   }

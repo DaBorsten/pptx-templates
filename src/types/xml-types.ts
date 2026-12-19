@@ -72,13 +72,7 @@ export type TemplateSlideInfo = {
 };
 
 export type ElementType =
-  | 'sp'
-  | 'chart'
-  | 'chartEx'
-  | 'table'
-  | 'pic'
-  | 'cxnSp'
-  | 'grpSp';
+  'sp' | 'chart' | 'chartEx' | 'table' | 'pic' | 'cxnSp' | 'grpSp';
 
 export type ElementVisualType =
   | 'chart'
@@ -169,9 +163,9 @@ export type ElementInfo = {
 };
 
 export type ShapeBackgroundInfo = {
-  color?: Color,
-  isDark: boolean
-}
+  color?: Color;
+  isDark: boolean;
+};
 
 export type LayoutInfo = {
   layoutName: string;

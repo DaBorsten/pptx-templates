@@ -149,7 +149,7 @@ export class XmlSlideHelper {
     const selector = this.getSelector(slideElement);
     const position = XmlSlideHelper.parseShapeCoordinates(slideElement);
     const type = XmlSlideHelper.getElementType(slideElement);
-    const visualType = XmlSlideHelper.getElementVisualType(slideElement)
+    const visualType = XmlSlideHelper.getElementVisualType(slideElement);
 
     return {
       name: selector.name,
@@ -163,7 +163,7 @@ export class XmlSlideHelper {
         return XmlPlaceholderHelper.getPlaceholderInfo(
           slideElement,
           layoutPlaceholders,
-        )
+        );
       },
       hasTextBody: !!XmlSlideHelper.getTextBody(slideElement),
       getXmlElement: () => slideElement,
@@ -529,8 +529,8 @@ export class XmlSlideHelper {
   };
 
   static parseGroupInfo = (element: XmlElement): GroupInfo => {
-    if(!element?.parentNode) {
-      return
+    if (!element?.parentNode) {
+      return;
     }
 
     // Check if element is a child of a group
@@ -702,8 +702,8 @@ export class XmlSlideHelper {
    * @returns A string identifying the element type
    */
   static getElementVisualType(element: XmlElement): ElementVisualType {
-    if(XmlSlideHelper.getElementType(element) === 'grpSp') {
-      return 'group'
+    if (XmlSlideHelper.getElementType(element) === 'grpSp') {
+      return 'group';
     }
 
     // Check for graphicFrame elements (charts, SmartArt, tables, etc.)

@@ -289,7 +289,11 @@ export class XmlHelper {
     return XmlHelper.findByName(slideXml, name, nameIdx);
   }
 
-  static findByName(doc: XmlDocument, name: string, nameIdx?: number): XmlElement {
+  static findByName(
+    doc: XmlDocument,
+    name: string,
+    nameIdx?: number,
+  ): XmlElement {
     const names = doc.getElementsByTagName('p:cNvPr');
     let matchCount = 0;
 
@@ -722,6 +726,6 @@ export class XmlHelper {
         }
       }
     }
-    return null
+    return null;
   }
 }

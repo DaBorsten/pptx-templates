@@ -13,11 +13,7 @@ import {
 import { IPresentationProps } from './interfaces/ipresentation-props';
 import { PresTemplate } from './interfaces/pres-template';
 import { RootPresTemplate } from './interfaces/root-pres-template';
-import {
-  OutputTemplate,
-  SourceTemplate,
-  Template,
-} from './classes/template';
+import { OutputTemplate, SourceTemplate, Template } from './classes/template';
 import { ModifyXmlCallback, TemplateInfo } from './types/xml-types';
 import { GeneralHelper } from './helper/general-helper';
 import { ConsoleLogger, ILogger, runWithLogger } from './helper/logger';
@@ -43,7 +39,9 @@ import { AutomizerError, OutputError, TemplateNotFoundError } from './errors';
  * Valid media file extensions based on ContentTypeMap.
  * Used to validate file extensions before processing.
  */
-const VALID_MEDIA_EXTENSIONS: readonly string[] = Object.keys(ContentTypeMap) as readonly ContentTypeExtension[];
+const VALID_MEDIA_EXTENSIONS: readonly string[] = Object.keys(
+  ContentTypeMap,
+) as readonly ContentTypeExtension[];
 
 /**
  * Validates that a file extension is a supported media type.
@@ -51,7 +49,10 @@ const VALID_MEDIA_EXTENSIONS: readonly string[] = Object.keys(ContentTypeMap) as
  * @param filename - The original filename (for error message)
  * @throws {Error} If the extension is not supported
  */
-function validateMediaExtension(extension: string, filename: string): asserts extension is ContentTypeExtension {
+function validateMediaExtension(
+  extension: string,
+  filename: string,
+): asserts extension is ContentTypeExtension {
   if (!VALID_MEDIA_EXTENSIONS.includes(extension.toLowerCase())) {
     throw new AutomizerError(
       `Unsupported media extension '${extension}' for file '${filename}'. ` +
@@ -302,7 +303,9 @@ export default class Automizer implements IPresentationProps {
       try {
         fs.accessSync(filepath);
       } catch (_e) {
-        throw new AutomizerError(`Can't load media: ${filepath} does not exist.`);
+        throw new AutomizerError(
+          `Can't load media: ${filepath} does not exist.`,
+        );
       }
       this.rootTemplate.mediaFiles.push({
         source: 'path',

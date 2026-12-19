@@ -9,10 +9,7 @@ import {
   SlideLayoutSelector,
 } from '../types/types';
 import IArchive from './iarchive';
-import {
-  ElementInfo,
-  ModifyXmlCallback,
-} from '../types/xml-types';
+import { ElementInfo, ModifyXmlCallback } from '../types/xml-types';
 
 export interface ISlide {
   sourceArchive: IArchive;
@@ -80,7 +77,9 @@ export interface ISlide {
    * @param targetLayout - The layout identifier to merge into
    * @returns Promise resolving to the updated slide instance
    */
-  mergeIntoSlideLayout(targetLayout: number | string | SlideLayoutSelector): ISlide;
+  mergeIntoSlideLayout(
+    targetLayout: number | string | SlideLayoutSelector,
+  ): ISlide;
 
   getElement(selector: FindElementSelector): Promise<ElementInfo>;
 

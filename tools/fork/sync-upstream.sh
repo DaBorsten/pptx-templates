@@ -10,7 +10,7 @@
 # - The fork uses Bun; upstream uses Yarn. Upstream's yarn.lock files are
 #   deleted again after the merge, and bun.lock is updated to match
 #   upstream's package.json changes. Bun reads Yarn's `resolutions` as-is.
-# - The fork lints with oxlint: eslint.config.mjs stays deleted. Port upstream
+# - The fork lints with bun lint: eslint.config.mjs stays deleted. Port upstream
 #   rule changes to .oxlintrc.json by hand.
 # - Stops on any other conflict (see FORK.md for the few lines the fork
 #   touches in upstream files).
@@ -48,7 +48,7 @@ if ! git merge --no-edit upstream/main; then
       git add "$own"
     fi
   done
-  # Deleted in the fork (Bun, oxlint), changed upstream: keep them deleted.
+  # Deleted in the fork (Bun, bun lint), changed upstream: keep them deleted.
   for gone in yarn.lock website/yarn.lock eslint.config.mjs; do
     if git diff --name-only --diff-filter=U | grep -qx "$gone"; then
       git rm -q "$gone"
@@ -85,7 +85,7 @@ if ! git diff --quiet AI-INSTRUCTOR.md; then
   git commit -m "docs: regenerate AI-INSTRUCTOR.md after upstream merge"
 fi
 
-bunx tsc --noEmit
+bun run typecheck
 bun run test
 
 echo "Upstream merged into $BRANCH and tests pass. Push when ready."

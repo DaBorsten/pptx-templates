@@ -160,9 +160,7 @@ export class Shape {
     );
 
     const findMethod = this.hasCreationId ? 'findByCreationId' : 'findByName';
-    const selector = this.hasCreationId
-      ? this.name
-      : this.shape.selector.name;
+    const selector = this.hasCreationId ? this.name : this.shape.selector.name;
 
     const sourceElementOnTargetSlide = await XmlHelper[findMethod](
       targetSlideXml,

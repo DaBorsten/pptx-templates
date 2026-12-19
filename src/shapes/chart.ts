@@ -217,8 +217,8 @@ export class Chart extends Shape implements IChart, IShapeAction {
     const worksheet = await workbook.archive.getContent({});
     await this.targetArchive.write(
       PptPaths.embedding(
-      `${this.worksheetFilePrefix}${this.targetWorksheet}${this.wbExtension}`,
-    ),
+        `${this.worksheetFilePrefix}${this.targetWorksheet}${this.wbExtension}`,
+      ),
       worksheet,
     );
   }
@@ -231,11 +231,12 @@ export class Chart extends Shape implements IChart, IShapeAction {
     );
 
     if (this.hasWorkbook) {
-      const worksheets = await XmlRelationshipHelper.getRelationshipTargetsByPrefix(
-        this.sourceArchive,
-        this.wbRelsPath,
-        `${this.wbEmbeddingsPath}${this.worksheetFilePrefix}`,
-      );
+      const worksheets =
+        await XmlRelationshipHelper.getRelationshipTargetsByPrefix(
+          this.sourceArchive,
+          this.wbRelsPath,
+          `${this.wbEmbeddingsPath}${this.worksheetFilePrefix}`,
+        );
 
       const worksheet = worksheets[0];
 
@@ -251,11 +252,12 @@ export class Chart extends Shape implements IChart, IShapeAction {
   }
 
   async getWorksheetFilePrefix(targetRelFile: string): Promise<string> {
-    const relationTargets = await XmlRelationshipHelper.getRelationshipTargetsByPrefix(
-      this.sourceArchive,
-      targetRelFile,
-      this.wbEmbeddingsPath,
-    );
+    const relationTargets =
+      await XmlRelationshipHelper.getRelationshipTargetsByPrefix(
+        this.sourceArchive,
+        targetRelFile,
+        this.wbEmbeddingsPath,
+      );
 
     if (!relationTargets[0]) {
       this.hasWorkbook = false;
@@ -470,11 +472,12 @@ export class Chart extends Shape implements IChart, IShapeAction {
 
     for (const i in styleTypes) {
       const styleType = styleTypes[i];
-      const styleRelation = await XmlRelationshipHelper.getTargetsByRelationshipType(
-        this.sourceArchive,
-        this.wbRelsPath,
-        (this as unknown as Record<string, string>)[styleType],
-      );
+      const styleRelation =
+        await XmlRelationshipHelper.getTargetsByRelationshipType(
+          this.sourceArchive,
+          this.wbRelsPath,
+          (this as unknown as Record<string, string>)[styleType],
+        );
 
       this.styleRelationFiles[styleType] =
         this.styleRelationFiles[styleType] || [];
@@ -513,7 +516,10 @@ export class Chart extends Shape implements IChart, IShapeAction {
   }
 
   async editTargetWorksheetRel(): Promise<void> {
-    const targetRelFile = PptPaths.chartPartRels(this.subtype, this.targetNumber);
+    const targetRelFile = PptPaths.chartPartRels(
+      this.subtype,
+      this.targetNumber,
+    );
     const relXml = await XmlHelper.getXmlFromArchive(
       this.targetArchive,
       targetRelFile,
@@ -607,9 +613,7 @@ export class Chart extends Shape implements IChart, IShapeAction {
 
     return {
       source: PptPaths.media(file),
-      target: PptPaths.media(
-        `${file}-chart-${this.targetNumber}.${extension}`,
-      ),
+      target: PptPaths.media(`${file}-chart-${this.targetNumber}.${extension}`),
       rel: `../media/${file}-chart-${this.targetNumber}.${extension}`,
       extension: extension,
     };
@@ -705,9 +709,10 @@ export class Chart extends Shape implements IChart, IShapeAction {
     archive: IArchive,
     relsPath: string,
   ): Promise<Target[]> {
-    return await XmlRelationshipHelper.getRelationshipTargetsByPrefix(archive, relsPath, [
-      '../charts/chart',
-      '../charts/chartEx',
-    ]);
+    return await XmlRelationshipHelper.getRelationshipTargetsByPrefix(
+      archive,
+      relsPath,
+      ['../charts/chart', '../charts/chartEx'],
+    );
   }
 }

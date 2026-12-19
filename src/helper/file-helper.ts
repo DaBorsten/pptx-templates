@@ -1,9 +1,7 @@
 import * as fs from '../platform';
 import path from 'path';
 import { FileInfo, ArchiveParams, AutomizerFile } from '../types/types';
-import IArchive, {
-  ArchivedFolderCallback,
-} from '../interfaces/iarchive';
+import IArchive, { ArchivedFolderCallback } from '../interfaces/iarchive';
 import ArchiveJszip from './archive/archive-jszip';
 import ArchiveFs from './archive/archive-fs';
 import { ContentTypeExtension } from '../enums/content-type-map';

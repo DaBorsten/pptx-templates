@@ -26,19 +26,19 @@ scratch go through the PptxGenJS bridge.
 ## Commands
 
 The fork uses **Bun**: read `yarn <script>` in upstream docs and comments as
-`bun run <script>`. Bun installs and runs scripts and `src/dev.ts`; `tsc` and
-Jest run on Node. Keep it that way: `src/` must not use Bun APIs, the package
+`bun run <script>`. Bun installs, type checks, lints, formats and runs scripts
+and `src/dev.ts`; `tsc` (build) and Jest run on Node. Keep it that way: `src/` must not use Bun APIs, the package
 has to work with any package manager and on Node.
 
 | Task | Command | Notes |
 |---|---|---|
 | Build | `bun run build` | `tsc` → `dist/`, CJS only |
 | All checks | `bun run check` | typecheck, lint, format check, tests |
-| Typecheck | `bun run typecheck` | TypeScript 7; Jest uses the 6.0 API (`typescript` alias) |
+| Typecheck | `bun run typecheck` | `bun check` (TypeScript 7); Jest uses the 6.0 API (`typescript` alias) |
 | Test | `bun run test` | writes real .pptx files to `__tests__/pptx-output/` |
 | Single test | `bun run test __tests__/<name>.test.ts` | not `npx jest`: pptxgenjs 4 needs `--experimental-vm-modules` |
-| Lint | `bun run lint` | oxlint, rules in `.oxlintrc.json` |
-| Format check | `bun run format:check` | `src/extensions/` only |
+| Lint | `bun run lint` | `bun lint`, rules in `.oxlintrc.json` |
+| Format check | `bun run format:check` | `bun fmt` with `.prettierrc`, `src/extensions/` only |
 | Coverage | `bun run test-coverage` | |
 | Dev sandbox | `bun run dev` | watches `src/dev.ts` |
 | Docs for AI | `bun run docs:ai` | regenerates `AI-INSTRUCTOR.md` |

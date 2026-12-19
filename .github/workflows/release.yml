@@ -65,7 +65,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Type check
-        run: bunx tsc --noEmit
+        run: bun run typecheck
 
       - name: Prepare test directories
         run: mkdir -p __tests__/pptx-output __tests__/pptx-cache

@@ -45,11 +45,10 @@ export class ContentTracker {
   constructor() {}
 
   reset(): void {
-    [this.files, this.relations].forEach(
-      (section: Record<string, unknown[]>) =>
-        Object.keys(section).forEach((key) => {
-          section[key] = [];
-        }),
+    [this.files, this.relations].forEach((section: Record<string, unknown[]>) =>
+      Object.keys(section).forEach((key) => {
+        section[key] = [];
+      }),
     );
     this.relationTags = contentTrack();
   }

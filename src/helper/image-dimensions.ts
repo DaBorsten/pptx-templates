@@ -125,11 +125,7 @@ const parseWebp = (buffer: Buffer): ImageDimensions => {
   }
   const chunkType = buffer.toString('latin1', 12, 16);
   if (chunkType === 'VP8 ') {
-    if (
-      buffer[23] !== 0x9d ||
-      buffer[24] !== 0x01 ||
-      buffer[25] !== 0x2a
-    ) {
+    if (buffer[23] !== 0x9d || buffer[24] !== 0x01 || buffer[25] !== 0x2a) {
       throw new Error('Malformed WebP: bad VP8 start code');
     }
     return {
@@ -164,7 +160,9 @@ const svgAttribute = (tag: string, name: string): number | undefined => {
 };
 
 const parseSvg = (buffer: Buffer): ImageDimensions => {
-  const text = buffer.toString('utf8', 0, SVG_SCAN_LIMIT).replace(/^\uFEFF/, '');
+  const text = buffer
+    .toString('utf8', 0, SVG_SCAN_LIMIT)
+    .replace(/^\uFEFF/, '');
   const svgStart = text.indexOf('<svg');
   const tagEnd = svgStart === -1 ? -1 : text.indexOf('>', svgStart);
   if (svgStart === -1 || tagEnd === -1) {
@@ -208,7 +206,10 @@ export const imageDimensions = (buffer: Buffer): ImageDimensions => {
     throw new Error('Image buffer is empty or too short');
   }
 
-  if (buffer.readUInt32BE(0) === 0x89504e47 && buffer.readUInt32BE(4) === 0x0d0a1a0a) {
+  if (
+    buffer.readUInt32BE(0) === 0x89504e47 &&
+    buffer.readUInt32BE(4) === 0x0d0a1a0a
+  ) {
     return parsePng(buffer);
   }
   if (buffer[0] === 0xff && buffer[1] === 0xd8) {
