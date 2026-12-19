@@ -74,12 +74,12 @@ export default class XmlPlaceholderHelper {
    */
   public performInitialPlaceholderMatching(): void {
     this.slideElements.forEach((element: ElementInfo) => {
-      const placeholder = element.getPlaceholderInfo()
+      const placeholder = element.getPlaceholderInfo();
       if (placeholder?.type) {
         const matchesPlaceholder = this.applyPlaceholderToElement(
           this.targetPlaceholders,
           element,
-          placeholder
+          placeholder,
         );
         if (!matchesPlaceholder) {
           this.mappingResult.unmatchedSourcePlaceholderElements.push(element);
@@ -257,7 +257,7 @@ export default class XmlPlaceholderHelper {
     element: ElementInfo,
     sourcePlaceholders: PlaceholderInfo[],
   ) {
-    const placeholder = element.getPlaceholderInfo()
+    const placeholder = element.getPlaceholderInfo();
     const fallbackPh = sourcePlaceholders.find(
       (ph) => ph.idx === placeholder.idx,
     );
@@ -277,7 +277,7 @@ export default class XmlPlaceholderHelper {
   applyPlaceholderToElement(
     layoutPlaceholders: PlaceholderInfo[],
     element: ElementInfo,
-    placeholder: PlaceholderInfo
+    placeholder: PlaceholderInfo,
   ): PlaceholderInfo {
     const unusedPlaceholders = layoutPlaceholders.filter(
       (ph) => !this.mappingResult.usedPlaceholders.includes(ph),
@@ -488,12 +488,9 @@ export default class XmlPlaceholderHelper {
     availablePlaceholder: PlaceholderInfo,
     element: ElementInfo,
   ) {
-    const placeholder = element.getPlaceholderInfo()
+    const placeholder = element.getPlaceholderInfo();
     // Bonus points for matching size if available
-    if (
-      placeholder?.sz &&
-      availablePlaceholder.sz === placeholder.sz
-    ) {
+    if (placeholder?.sz && availablePlaceholder.sz === placeholder.sz) {
       score += 10;
     }
 
@@ -594,8 +591,8 @@ export default class XmlPlaceholderHelper {
       });
 
       // Create enriched elements with rankings
-      groupedByType[shapeType as ElementInfo['visualType']] = elementsOfType.map(
-        (element) => {
+      groupedByType[shapeType as ElementInfo['visualType']] =
+        elementsOfType.map((element) => {
           const elementKey =
             element.creationId || element.name + element.nameIdx;
 
@@ -604,8 +601,7 @@ export default class XmlPlaceholderHelper {
           element.sizeRank = sizeRankMap.get(elementKey) || 0;
 
           return element;
-        },
-      );
+        });
     });
 
     return groupedByType;

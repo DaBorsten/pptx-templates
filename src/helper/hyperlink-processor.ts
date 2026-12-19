@@ -28,7 +28,7 @@ export class HyperlinkProcessor {
    */
   static findHyperlinks(element: XmlElement): XmlElement[] {
     const hyperlinks: XmlElement[] = [];
-    
+
     try {
       // Find hyperlinks in shape properties (shape-level hyperlinks)
       const shapeProps = element.getElementsByTagName('p:cNvPr');
@@ -82,7 +82,7 @@ export class HyperlinkProcessor {
    */
   static shouldProcessAsHyperlink(element: XmlElement): boolean {
     const hyperlinks = this.findHyperlinks(element);
-    
+
     // Single hyperlink elements can be processed as hyperlink shapes
     // Multiple hyperlinks (like tables) should be processed as generic shapes
     return hyperlinks.length === 1;
@@ -96,7 +96,7 @@ export class HyperlinkProcessor {
   static getPrimaryHyperlinkTarget(element: XmlElement): Target | null {
     try {
       const hyperlinks = this.findHyperlinks(element);
-      
+
       if (hyperlinks.length === 0) {
         return null;
       }
@@ -104,14 +104,14 @@ export class HyperlinkProcessor {
       // Return the first hyperlink's target
       const firstHyperlink = hyperlinks[0];
       const rId = firstHyperlink.getAttribute(this.RELATIONSHIP_ATTRIBUTE);
-      
+
       if (!rId) {
         return null;
       }
 
       return {
         rId,
-        type: 'hyperlink'
+        type: 'hyperlink',
       } as Target;
     } catch (error) {
       log.warn(`Error getting primary hyperlink target: ${error}`);
@@ -127,7 +127,7 @@ export class HyperlinkProcessor {
   static extractHyperlinkRelationshipIds(element: XmlElement): string[] {
     const hyperlinks = this.findHyperlinks(element);
     return hyperlinks
-      .map(hlink => hlink.getAttribute(this.RELATIONSHIP_ATTRIBUTE))
+      .map((hlink) => hlink.getAttribute(this.RELATIONSHIP_ATTRIBUTE))
       .filter((rId): rId is string => rId !== null);
   }
 
@@ -136,12 +136,12 @@ export class HyperlinkProcessor {
    */
   static updateHyperlinkRelationshipIds(
     element: XmlElement,
-    relationshipMap: Map<string, string>
+    relationshipMap: Map<string, string>,
   ): void {
     try {
       const hyperlinks = this.findHyperlinks(element);
-      
-      hyperlinks.forEach(hlink => {
+
+      hyperlinks.forEach((hlink) => {
         const currentRId = hlink.getAttribute(this.RELATIONSHIP_ATTRIBUTE);
         if (currentRId && relationshipMap.has(currentRId)) {
           const newRId = relationshipMap.get(currentRId);
@@ -158,7 +158,10 @@ export class HyperlinkProcessor {
   /**
    * Processes hyperlinks for single-hyperlink elements
    */
-  static async processSingleHyperlink(element: XmlElement, newRid: string): Promise<void> {
+  static async processSingleHyperlink(
+    element: XmlElement,
+    newRid: string,
+  ): Promise<void> {
     const hyperlinks = this.findHyperlinks(element);
 
     // Only process if there's exactly one hyperlink
@@ -206,16 +209,23 @@ export class HyperlinkProcessor {
     );
 
     const sourceRelPath = `ppt/slides/_rels/slide${sourceSlideNumber}.xml.rels`;
-    const sourceRelDoc = await XmlHelper.getXmlFromArchive(sourceArchive, sourceRelPath);
-    
+    const sourceRelDoc = await XmlHelper.getXmlFromArchive(
+      sourceArchive,
+      sourceRelPath,
+    );
+
     if (!sourceRelDoc) {
       log.warn(`Source relationships not found: ${sourceRelPath}`);
       return;
     }
 
-    const sourceRelationships = sourceRelDoc.getElementsByTagName('Relationship');
-    const targetRelXml = await XmlHelper.getXmlFromArchive(targetArchive, targetSlideRelFile);
-    
+    const sourceRelationships =
+      sourceRelDoc.getElementsByTagName('Relationship');
+    const targetRelXml = await XmlHelper.getXmlFromArchive(
+      targetArchive,
+      targetSlideRelFile,
+    );
+
     if (!targetRelXml) {
       log.warn(`Target relationships not found: ${targetSlideRelFile}`);
       return;
@@ -250,28 +260,37 @@ export class HyperlinkProcessor {
         // makes PowerPoint offer to repair the file.
         if (relType && target && this.isHyperlinkRelType(relType)) {
           const relationshipKey = `${relType}:${target}:${targetMode || ''}`;
-          
+
           let newRId: string;
-          
+
           if (processedTargets.has(relationshipKey)) {
-            const existingRels = targetRelXml.getElementsByTagName('Relationship');
+            const existingRels =
+              targetRelXml.getElementsByTagName('Relationship');
             for (let k = 0; k < existingRels.length; k++) {
               const existingRel = existingRels[k];
-              if (existingRel.getAttribute('Type') === relType && 
-                  existingRel.getAttribute('Target') === target &&
-                  existingRel.getAttribute('TargetMode') === targetMode) {
+              if (
+                existingRel.getAttribute('Type') === relType &&
+                existingRel.getAttribute('Target') === target &&
+                existingRel.getAttribute('TargetMode') === targetMode
+              ) {
                 newRId = existingRel.getAttribute('Id') || '';
                 break;
               }
             }
           } else {
-            newRId = await XmlRelationshipHelper.getNextRelId(targetArchive, targetSlideRelFile);
-            
+            newRId = await XmlRelationshipHelper.getNextRelId(
+              targetArchive,
+              targetSlideRelFile,
+            );
+
             const newRelationship = targetRelXml.createElement('Relationship');
             newRelationship.setAttribute('Id', newRId);
             newRelationship.setAttribute('Type', relType);
-            newRelationship.setAttribute('Target', XmlHelper.sanitizeAttr(target));
-            
+            newRelationship.setAttribute(
+              'Target',
+              XmlHelper.sanitizeAttr(target),
+            );
+
             if (targetMode) {
               newRelationship.setAttribute('TargetMode', targetMode);
             }
@@ -297,7 +316,8 @@ export class HyperlinkProcessor {
     // callback id that resolves nowhere. Leaving such an r:id in place
     // would either dangle or point at an unrelated relationship on the
     // target slide; both are repair-prompt triggers.
-    const targetRelationships = targetRelXml.getElementsByTagName('Relationship');
+    const targetRelationships =
+      targetRelXml.getElementsByTagName('Relationship');
     const resolvesOnTarget = (rId: string): boolean => {
       for (let i = 0; i < targetRelationships.length; i++) {
         if (targetRelationships[i].getAttribute('Id') === rId) {
@@ -322,6 +342,10 @@ export class HyperlinkProcessor {
     });
 
     this.updateHyperlinkRelationshipIds(element, relationshipMap);
-    await XmlHelper.writeXmlToArchive(targetArchive, targetSlideRelFile, targetRelXml);
+    await XmlHelper.writeXmlToArchive(
+      targetArchive,
+      targetSlideRelFile,
+      targetRelXml,
+    );
   }
-} 
+}

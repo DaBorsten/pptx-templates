@@ -442,7 +442,10 @@ export class XmlRelationshipHelper {
       filenameBase,
       getTargetValue: () => target.element.getAttribute('Target'),
       updateTargetValue: (newTarget: string) => {
-        target.element.setAttribute('Target', XmlHelper.sanitizeAttr(newTarget));
+        target.element.setAttribute(
+          'Target',
+          XmlHelper.sanitizeAttr(newTarget),
+        );
       },
       updateId: (newId: string) => {
         target.element.setAttribute('Id', newId);
@@ -651,9 +654,12 @@ export class XmlRelationshipHelper {
         ?.getAttribute(params.relAttribute);
 
       if (!sourceRid) {
-        throw new ElementNotFoundError('No sourceRid for ' + params.relRootTag, {
-          selector: params.relRootTag,
-        });
+        throw new ElementNotFoundError(
+          'No sourceRid for ' + params.relRootTag,
+          {
+            selector: params.relRootTag,
+          },
+        );
       }
 
       const shapeRels = params.relType

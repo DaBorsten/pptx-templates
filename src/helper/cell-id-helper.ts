@@ -36,7 +36,6 @@ export default class CellIdHelper {
     this._nextId.push(0);
   }
 
-   
   *[Symbol.iterator]() {
     while (true) {
       yield this.next();

@@ -1,7 +1,11 @@
 import { Color } from '../types/modify-types';
 import XmlElements from './xml-elements';
 import { XmlHelper } from './xml-helper';
-import { ShapeBackgroundInfo, XmlElement, XmlElementCollection } from '../types/xml-types';
+import {
+  ShapeBackgroundInfo,
+  XmlElement,
+  XmlElementCollection,
+} from '../types/xml-types';
 import { normalizeCssColor } from './css-style-parser';
 
 export default class ModifyColorHelper {
@@ -35,8 +39,8 @@ export default class ModifyColorHelper {
       const targetIndex = !index
         ? 0
         : index === 'last'
-        ? solidFills.length - 1
-        : index;
+          ? solidFills.length - 1
+          : index;
 
       const solidFill = solidFills[targetIndex] as XmlElement;
       const colorType = new XmlElements(element, {
@@ -83,13 +87,14 @@ export default class ModifyColorHelper {
    */
   static elementHasBackground(element: XmlElement): ShapeBackgroundInfo {
     // Find the shape properties (spPr) element
-    const spPr = element.getElementsByTagName('p:spPr')[0] ||
+    const spPr =
+      element.getElementsByTagName('p:spPr')[0] ||
       element.getElementsByTagName('a:spPr')[0];
 
     if (!spPr) {
       // No shape properties found - assume no background
       return {
-        isDark: false
+        isDark: false,
       };
     }
 
@@ -105,7 +110,7 @@ export default class ModifyColorHelper {
         const schemeValue = schemeClr.getAttribute('val');
         return {
           color: { type: 'schemeClr', value: schemeValue || 'bg1' },
-          isDark: ModifyColorHelper.isSchemeColorDark(schemeValue || 'bg1')
+          isDark: ModifyColorHelper.isSchemeColorDark(schemeValue || 'bg1'),
         };
       }
 
@@ -113,13 +118,13 @@ export default class ModifyColorHelper {
         const rgbValue = srgbClr.getAttribute('val');
         return {
           color: { type: 'srgbClr', value: rgbValue || 'FFFFFF' },
-          isDark: ModifyColorHelper.isRgbColorDark(rgbValue || 'FFFFFF')
+          isDark: ModifyColorHelper.isRgbColorDark(rgbValue || 'FFFFFF'),
         };
       }
 
       // Solid fill exists but no color specified - assume light
       return {
-        isDark: false
+        isDark: false,
       };
     }
 
@@ -138,7 +143,7 @@ export default class ModifyColorHelper {
             const schemeValue = schemeClr.getAttribute('val');
             return {
               color: { type: 'schemeClr', value: schemeValue || 'bg1' },
-              isDark: ModifyColorHelper.isSchemeColorDark(schemeValue || 'bg1')
+              isDark: ModifyColorHelper.isSchemeColorDark(schemeValue || 'bg1'),
             };
           }
 
@@ -146,7 +151,7 @@ export default class ModifyColorHelper {
             const rgbValue = srgbClr.getAttribute('val');
             return {
               color: { type: 'srgbClr', value: rgbValue || 'FFFFFF' },
-              isDark: ModifyColorHelper.isRgbColorDark(rgbValue || 'FFFFFF')
+              isDark: ModifyColorHelper.isRgbColorDark(rgbValue || 'FFFFFF'),
             };
           }
         }
@@ -154,7 +159,7 @@ export default class ModifyColorHelper {
 
       // Gradient fill exists but no color found - assume light
       return {
-        isDark: false
+        isDark: false,
       };
     }
 
@@ -171,7 +176,7 @@ export default class ModifyColorHelper {
           const schemeValue = schemeClr.getAttribute('val');
           return {
             color: { type: 'schemeClr', value: schemeValue || 'bg1' },
-            isDark: ModifyColorHelper.isSchemeColorDark(schemeValue || 'bg1')
+            isDark: ModifyColorHelper.isSchemeColorDark(schemeValue || 'bg1'),
           };
         }
 
@@ -179,7 +184,7 @@ export default class ModifyColorHelper {
           const rgbValue = srgbClr.getAttribute('val');
           return {
             color: { type: 'srgbClr', value: rgbValue || 'FFFFFF' },
-            isDark: ModifyColorHelper.isRgbColorDark(rgbValue || 'FFFFFF')
+            isDark: ModifyColorHelper.isRgbColorDark(rgbValue || 'FFFFFF'),
           };
         }
       }
@@ -190,13 +195,13 @@ export default class ModifyColorHelper {
     if (noFill) {
       // No fill - transparent background
       return {
-        isDark: false
+        isDark: false,
       };
     }
 
     // No specific fill found - assume default light background
     return {
-      isDark: false
+      isDark: false,
     };
   }
 
@@ -208,13 +213,13 @@ export default class ModifyColorHelper {
   private static isSchemeColorDark(schemeValue: string): boolean {
     // Classic dark scheme colors that typically require light/white text
     const darkSchemeColors = [
-      'dk1',      // Dark 1 (usually black or very dark)
-      'dk2',      // Dark 2 (usually dark blue)
-      'accent1',  // Often darker colors
+      'dk1', // Dark 1 (usually black or very dark)
+      'dk2', // Dark 2 (usually dark blue)
+      'accent1', // Often darker colors
       'accent2',
-      'accent4',  // Often purple/dark
-      'tx1',      // Text 1 (usually dark)
-      'tx2'       // Text 2 (usually dark)
+      'accent4', // Often purple/dark
+      'tx1', // Text 1 (usually dark)
+      'tx2', // Text 2 (usually dark)
     ];
 
     return darkSchemeColors.includes(schemeValue);

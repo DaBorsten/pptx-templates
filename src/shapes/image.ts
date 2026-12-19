@@ -92,7 +92,10 @@ export class Image extends Shape implements IImage, IShapeAction {
       if (relations.item(i).getAttribute('Id') === this.sourceRid) {
         relations
           .item(i)
-          .setAttribute('Target', XmlHelper.sanitizeAttr(`../media/${this.targetFile}`));
+          .setAttribute(
+            'Target',
+            XmlHelper.sanitizeAttr(`../media/${this.targetFile}`),
+          );
         break;
       }
     }
@@ -309,9 +312,8 @@ export class Image extends Shape implements IImage, IShapeAction {
       'nodebuffer',
     )) as Buffer;
 
-    const existingFile = await this.targetTemplate.mediaDeduplicator.find(
-      content,
-    );
+    const existingFile =
+      await this.targetTemplate.mediaDeduplicator.find(content);
 
     if (existingFile) {
       this.targetFile = existingFile;

@@ -4,10 +4,7 @@ import Archive from './archive';
 import * as fs from '../../platform';
 import path from 'path';
 import JSZip, { InputType } from 'jszip';
-import {
-  ArchiveParams,
-  AutomizerParams,
-} from '../../types/types';
+import { ArchiveParams, AutomizerParams } from '../../types/types';
 import IArchive, { ArchivedFile } from '../../interfaces/iarchive';
 import { XmlDocument } from '../../types/xml-types';
 import ArchiveJszip from './archive-jszip';
@@ -190,7 +187,10 @@ export default class ArchiveFs extends Archive implements IArchive {
   }
 
   getPath(file: string): string {
-    return ArchiveFs.inside(this.isRoot ? this.workDir : this.templateDir, file);
+    return ArchiveFs.inside(
+      this.isRoot ? this.workDir : this.templateDir,
+      file,
+    );
   }
 
   /**
@@ -259,7 +259,9 @@ export default class ArchiveFs extends Archive implements IArchive {
       current.size !== stat.size ||
       current.mtimeMs !== stat.mtimeMs
     ) {
-      throw new Error('The previous presentation changed after cleanup: ' + file);
+      throw new Error(
+        'The previous presentation changed after cleanup: ' + file,
+      );
     }
     if (file === destination) return;
 

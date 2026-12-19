@@ -243,7 +243,11 @@ export class HtmlToMultiTextHelper {
         return;
 
       case INLINE_TAGS.includes(tagName):
-        this.walkChildren(element, block, this.inlineStyleFor(element, tagName, inline));
+        this.walkChildren(
+          element,
+          block,
+          this.inlineStyleFor(element, tagName, inline),
+        );
         return;
 
       default:

@@ -48,7 +48,8 @@ export default class ModifyHyperlinkHelper {
   ): string {
     const relNodes = relation.getElementsByTagName('Relationship');
     const newRelId =
-      relId || `rId${XmlRelationshipHelper.getMaxId(relNodes, 'Id', true)}-created`;
+      relId ||
+      `rId${XmlRelationshipHelper.getMaxId(relNodes, 'Id', true)}-created`;
 
     const newRel = relation.ownerDocument.createElement('Relationship');
     newRel.setAttribute('Id', newRelId);
@@ -237,7 +238,9 @@ export default class ModifyHyperlinkHelper {
         isInternalLink = true;
       }
 
-      const existingHlink = element.getElementsByTagName('a:hlinkClick').item(0);
+      const existingHlink = element
+        .getElementsByTagName('a:hlinkClick')
+        .item(0);
       if (existingHlink) {
         const existingRid = existingHlink.getAttribute('r:id');
         if (!existingRid) {
@@ -285,7 +288,9 @@ export default class ModifyHyperlinkHelper {
         // extra one.
         const relData = this.createRelationshipData(target, isInternalLink);
         this.addRelationship(relation, relData, existingRid);
-        log.debug('AddHyperlink: Created missing relationship for existing hyperlink');
+        log.debug(
+          'AddHyperlink: Created missing relationship for existing hyperlink',
+        );
         return;
       }
 

@@ -127,9 +127,7 @@ export class Slide extends HasShapes implements ISlide {
         }
 
         if (!layoutId || typeof layoutId === 'number') {
-          targetLayoutId = await this.useIndexedSlideLayout(
-            layoutId as number,
-          );
+          targetLayoutId = await this.useIndexedSlideLayout(layoutId as number);
         }
       }
 
@@ -163,19 +161,21 @@ export class Slide extends HasShapes implements ISlide {
    * @param targetLayout - Name or identifier of the target slide layout to merge into
    * @returns Promise<this> - Returns the slide instance for method chaining
    */
-  mergeIntoSlideLayout(targetLayout: number | string | SlideLayoutSelector): this {
+  mergeIntoSlideLayout(
+    targetLayout: number | string | SlideLayoutSelector,
+  ): this {
     // Disabling concurring cleanup function for this slide:
-    this.cleanupPlaceholders = false
+    this.cleanupPlaceholders = false;
 
-    this.useSlideLayout(targetLayout)
+    this.useSlideLayout(targetLayout);
 
     this.prepare(async (_) => {
       const slideHelper = await this.getSlideHelperInstance(
         this.targetArchive,
         this.targetPath,
-        this.targetNumber
-      )
-      const slideLayout = await slideHelper.getSlideLayout()
+        this.targetNumber,
+      );
+      const slideLayout = await slideHelper.getSlideLayout();
       const targetPlaceholders = slideLayout.placeholders || [];
       const sourceLayoutInfo = await this.getSourceLayoutInfo();
       const slideElements = await this.getAllElements([], targetPlaceholders);
@@ -186,7 +186,7 @@ export class Slide extends HasShapes implements ISlide {
         sourceLayoutInfo,
         targetPlaceholders,
       ).run();
-    })
+    });
 
     return this;
   }

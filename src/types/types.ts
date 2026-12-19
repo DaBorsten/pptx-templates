@@ -35,7 +35,10 @@ export type SlideLayoutSelector = {
   template?: 'root' | string;
 };
 export type SourceIdentifier = number | string;
-export type SlideModificationCallback = (document: XmlDocument, parent?: HasShapes | ISlide | IMaster) => Promise<void> | void;
+export type SlideModificationCallback = (
+  document: XmlDocument,
+  parent?: HasShapes | ISlide | IMaster,
+) => Promise<void> | void;
 export type SlidePlaceholder = {
   xml: XmlElement;
   type: string;
@@ -43,12 +46,11 @@ export type SlidePlaceholder = {
   id?: string;
 };
 export type ModificationCallback =
-  | ChartModificationCallback
-  | ShapeModificationCallback;
+  ChartModificationCallback | ShapeModificationCallback;
 export type ShapeModificationCallback = (
   element: XmlElement,
   relation?: XmlElement,
-  info?: ElementInfo
+  info?: ElementInfo,
 ) => void | Promise<void>;
 export type ChartModificationCallback = (
   element: XmlElement,
@@ -340,9 +342,7 @@ export type AddedObject = {
   objectName: string;
   callbacks: ModificationCallback[];
 };
-export type FindElementSelector =
-  | string
-  | FindElementMultiSelector
+export type FindElementSelector = string | FindElementMultiSelector;
 
 export type FindElementMultiSelector = {
   creationId?: string;
@@ -371,10 +371,7 @@ export type ImportedElement = {
   hash?: string;
   sourceRid?: string;
   sourceMode?:
-    | 'image:svg'
-    | 'image:media'
-    | 'image:audioFile'
-    | 'image:videoFile';
+    'image:svg' | 'image:media' | 'image:audioFile' | 'image:videoFile';
   continueOnError?: boolean;
 };
 export type AnalyzedElementType = {

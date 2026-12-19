@@ -64,12 +64,16 @@ export class GenericShape extends Shape implements IShapeAction {
     // Get the slide relations XML to pass to callbacks
     const slideRelXml = await XmlHelper.getXmlFromArchive(
       this.targetArchive,
-      this.targetSlideRelFile
+      this.targetSlideRelFile,
     );
 
     // Pass both the element and the relation to applyCallbacks
     // Use the documentElement property to get the root element of the XML document
-    await this.applyCallbacks(this.callbacks, this.targetElement, slideRelXml.documentElement as XmlElement);
+    await this.applyCallbacks(
+      this.callbacks,
+      this.targetElement,
+      slideRelXml.documentElement as XmlElement,
+    );
   }
 
   /**

@@ -414,6 +414,6 @@ export default class ModifyShapeHelper {
    * @returns ShapeBackgroundInfo
    */
   static elementHasBackground(element: XmlElement): ShapeBackgroundInfo {
-    return ModifyColorHelper.elementHasBackground(element)
+    return ModifyColorHelper.elementHasBackground(element);
   }
 }

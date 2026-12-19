@@ -37,11 +37,12 @@ export class XmlTemplateHelper {
 
   async getCreationIds(): Promise<SlideInfo[]> {
     const archive = this.archive;
-    const relationships = await XmlRelationshipHelper.getTargetsByRelationshipType(
-      archive,
-      this.path,
-      this.relType,
-    );
+    const relationships =
+      await XmlRelationshipHelper.getTargetsByRelationshipType(
+        archive,
+        this.path,
+        this.relType,
+      );
 
     const slideRels = await this.filterVisibleSlides(relationships);
 
@@ -78,14 +79,14 @@ export class XmlTemplateHelper {
         creationIds.push({
           id: creationIdSlide,
           number,
-          elements: slideHelper.getAllElements([], slideInfo.layoutPlaceholders),
+          elements: slideHelper.getAllElements(
+            [],
+            slideInfo.layoutPlaceholders,
+          ),
           info: slideInfo,
         });
       } catch (err) {
-        log.error(
-          `An error occurred while processing ${slideRel.file}:`,
-          err,
-        );
+        log.error(`An error occurred while processing ${slideRel.file}:`, err);
       }
     }
 
@@ -184,11 +185,12 @@ export class XmlTemplateHelper {
       const relPath = `ppt/slides/_rels${relFileName}.rels`;
 
       // Get the slide layout relationship using the existing getTargetsByRelationshipType
-      const layoutRels = await XmlRelationshipHelper.getTargetsByRelationshipType(
-        archive,
-        relPath,
-        this.relTypeLayout,
-      );
+      const layoutRels =
+        await XmlRelationshipHelper.getTargetsByRelationshipType(
+          archive,
+          relPath,
+          this.relTypeLayout,
+        );
 
       // If we found a layout relationship
       if (layoutRels.length > 0) {

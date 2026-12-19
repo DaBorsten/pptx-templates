@@ -7,7 +7,11 @@ import XmlElements, {
   C_DLBLS_CHILD_ORDER,
   C_SER_CHILD_ORDER,
 } from './xml-elements';
-import { XmlDocument, XmlElement, XmlElementCollection } from '../types/xml-types';
+import {
+  XmlDocument,
+  XmlElement,
+  XmlElementCollection,
+} from '../types/xml-types';
 import { log } from './logger';
 
 export default class ModifyXmlHelper {
@@ -202,8 +206,7 @@ export default class ModifyXmlHelper {
         collection.item(collection.length - 1) as XmlElement,
       );
     } else {
-      const order =
-        tag === 'c:dLbl' ? C_DLBLS_CHILD_ORDER : C_SER_CHILD_ORDER;
+      const order = tag === 'c:dLbl' ? C_DLBLS_CHILD_ORDER : C_SER_CHILD_ORDER;
       XmlHelper.insertInSchemaOrder(parent as XmlElement, newElement, order);
     }
 
@@ -237,7 +240,13 @@ export default class ModifyXmlHelper {
     const parentId = (parent as XmlElement).tagName || 'root';
     const parentIndex = this.getParentIndex(parent as XmlElement);
     const fromIndexKey =
-      parentId + '[' + parentIndex + ']:' + tag + ':fromIndex:' + modifier.fromIndex;
+      parentId +
+      '[' +
+      parentIndex +
+      ']:' +
+      tag +
+      ':fromIndex:' +
+      modifier.fromIndex;
     if (!this.templates[fromIndexKey]) {
       this.templates[fromIndexKey] = collection
         .item(modifier.fromIndex)
@@ -268,7 +277,10 @@ export default class ModifyXmlHelper {
    * Build a detached minimal element for `tag`, or null when the tag is not
    * supported. Unlike `createElement`, insertion is left to the caller.
    */
-  buildElement(parent: XmlDocument | XmlElement, tag: string): XmlElement | null {
+  buildElement(
+    parent: XmlDocument | XmlElement,
+    tag: string,
+  ): XmlElement | null {
     switch (tag) {
       case 'c:dPt':
         return new XmlElements(parent).buildDataPoint();
@@ -327,8 +339,8 @@ export default class ModifyXmlHelper {
         });
       }
 
-      if(!valueElement[0].firstChild) {
-        return
+      if (!valueElement[0].firstChild) {
+        return;
       }
 
       valueElement[0].firstChild.textContent = XmlHelper.sanitizeText(value);
@@ -366,10 +378,7 @@ export default class ModifyXmlHelper {
     (element: XmlElement): void => {
       const range = element.firstChild.textContent;
       element.firstChild.textContent = XmlHelper.sanitizeText(
-        StringIdGenerator.setRange(
-        range,
-        series,
-        length,
-      ));
+        StringIdGenerator.setRange(range, series, length),
+      );
     };
 }

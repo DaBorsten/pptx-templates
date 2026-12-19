@@ -143,7 +143,10 @@ export class Diagram extends Shape implements IShapeAction {
   /** The data part names its drawing by a slide rel id: the new one. */
   private async updateDrawingRelId(): Promise<void> {
     const dataFile = `ppt/diagrams/data${this.targetNumber}.xml`;
-    const data = await XmlHelper.getXmlFromArchive(this.targetArchive, dataFile);
+    const data = await XmlHelper.getXmlFromArchive(
+      this.targetArchive,
+      dataFile,
+    );
     const ext = data.getElementsByTagName('dsp:dataModelExt').item(0);
     if (!ext) return;
     ext.setAttribute('relId', this.createdRids[this.relTypeDrawing]);
@@ -174,7 +177,10 @@ export class Diagram extends Shape implements IShapeAction {
    */
   private async sourceParts(): Promise<Record<DiagramPart, string>> {
     const parts = Object.fromEntries(
-      PARTS.map((part) => [part, `ppt/diagrams/${part}${this.sourceNumber}.xml`]),
+      PARTS.map((part) => [
+        part,
+        `ppt/diagrams/${part}${this.sourceNumber}.xml`,
+      ]),
     ) as Record<DiagramPart, string>;
     const relsFile = PptPaths.relsOf(this.sourceSlideFile);
     if (
@@ -184,7 +190,10 @@ export class Diagram extends Shape implements IShapeAction {
     ) {
       return parts;
     }
-    const rels = await XmlHelper.getXmlFromArchive(this.sourceArchive, relsFile);
+    const rels = await XmlHelper.getXmlFromArchive(
+      this.sourceArchive,
+      relsFile,
+    );
     const targetOf = (id: string | null): string | undefined => {
       const rel = Array.from(rels.getElementsByTagName('Relationship')).find(
         (r) => r.getAttribute('Id') === id,
@@ -214,9 +223,10 @@ export class Diagram extends Shape implements IShapeAction {
         found.data,
       );
       found.drawing = targetOf(
-        data.getElementsByTagName('dsp:dataModelExt').item(0)?.getAttribute(
-          'relId',
-        ),
+        data
+          .getElementsByTagName('dsp:dataModelExt')
+          .item(0)
+          ?.getAttribute('relId'),
       );
     }
     for (const part of PARTS) parts[part] = found[part] ?? parts[part];
@@ -258,7 +268,9 @@ export class Diagram extends Shape implements IShapeAction {
       this.targetArchive,
       targetRels,
     );
-    for (const rel of Array.from(relsXml.getElementsByTagName('Relationship'))) {
+    for (const rel of Array.from(
+      relsXml.getElementsByTagName('Relationship'),
+    )) {
       const type = rel.getAttribute('Type');
       const relTarget = rel.getAttribute('Target');
       if (rel.getAttribute('TargetMode') !== 'External') {
@@ -375,8 +387,10 @@ export class Diagram extends Shape implements IShapeAction {
     archive: IArchive,
     relsPath: string,
   ): Promise<Target[]> {
-    return await XmlRelationshipHelper.getRelationshipTargetsByPrefix(archive, relsPath, [
-      '../diagrams/data',
-    ]);
+    return await XmlRelationshipHelper.getRelationshipTargetsByPrefix(
+      archive,
+      relsPath,
+      ['../diagrams/data'],
+    );
   }
 }

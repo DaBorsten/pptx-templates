@@ -164,7 +164,10 @@ export const parseCssFontSize = (input: string): number | undefined => {
     return undefined;
   }
 
-  const match = input.trim().toLowerCase().match(/^(-?[\d.]+)\s*(px|pt)?$/);
+  const match = input
+    .trim()
+    .toLowerCase()
+    .match(/^(-?[\d.]+)\s*(px|pt)?$/);
   if (!match) {
     return undefined;
   }

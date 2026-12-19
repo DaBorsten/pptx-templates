@@ -21,7 +21,11 @@ import { Workbook } from '../types/types';
 import ModifyXmlHelper from '../helper/modify-xml-helper';
 import ModifyTextHelper from '../helper/modify-text-helper';
 import ModifyColorHelper from '../helper/modify-color-helper';
-import { XmlDocument, XmlElement, XmlElementCollection } from '../types/xml-types';
+import {
+  XmlDocument,
+  XmlElement,
+  XmlElementCollection,
+} from '../types/xml-types';
 import { modify } from '../index';
 import ModifyChartHelper from '../helper/modify-chart-helper';
 
@@ -812,7 +816,10 @@ export class ModifyChart {
       children: {
         'c:pt': {
           index: r,
-          modify: ModifyXmlHelper.value(ModifyChartHelper.parseCellValue(value), r),
+          modify: ModifyXmlHelper.value(
+            ModifyChartHelper.parseCellValue(value),
+            r,
+          ),
         },
         'c:f': {
           modify: ModifyXmlHelper.range(c, this.height),

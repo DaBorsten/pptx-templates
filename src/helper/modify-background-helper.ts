@@ -59,9 +59,9 @@ export default class ModifyBackgroundHelper {
       return blip;
     } else {
       throw new ElementNotFoundError(
-          'No background properties (p:bgPr) found on slideMaster',
-          { selector: 'p:bgPr' },
-        );
+        'No background properties (p:bgPr) found on slideMaster',
+        { selector: 'p:bgPr' },
+      );
     }
   };
 }

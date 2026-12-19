@@ -113,8 +113,7 @@ export class CallbackError extends AutomizerError {
   readonly cause: unknown;
 
   constructor(element: string, slideFile: string, cause: unknown) {
-    const causeMessage =
-      cause instanceof Error ? cause.message : String(cause);
+    const causeMessage = cause instanceof Error ? cause.message : String(cause);
     super(
       `Modification callback failed on element "${element}" (${slideFile}): ${causeMessage}. ` +
         `Set params.continueOnError to true to log and skip failing callbacks instead.`,

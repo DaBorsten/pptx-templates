@@ -8,7 +8,8 @@ import {
   ChartData,
   ChartElementCoordinateShares,
   ChartInfo,
-  ChartPoint, ChartPointValue,
+  ChartPoint,
+  ChartPointValue,
   ChartSeries,
   ChartSeriesDataLabelAttributes,
   ChartSlot,
@@ -676,7 +677,9 @@ export default class ModifyChartHelper {
     if (!element.getElementsByTagName('c:numFmt').length) {
       const dLbls = element.parentNode;
       if (dLbls && dLbls.nodeName === 'c:dLbls') {
-        const numFmt = (dLbls as XmlElement).getElementsByTagName('c:numFmt')[0];
+        const numFmt = (dLbls as XmlElement).getElementsByTagName(
+          'c:numFmt',
+        )[0];
         if (numFmt) {
           element.insertBefore(numFmt.cloneNode(true), element.firstChild);
         }

@@ -7,7 +7,6 @@ import { PptPaths } from './ppt-paths';
 import { XmlHelper } from './xml-helper';
 import { XmlRelationshipHelper } from './xml-relationship-helper';
 
-
 const REL_TYPE_SLIDE_MASTER =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster';
 
@@ -150,12 +149,16 @@ export class LayoutIndex {
       archive,
       PptPaths.theme(themeTargets[0].number),
     );
-    return theme.getElementsByTagName('a:theme').item(0)?.getAttribute('name') ?? '';
+    return (
+      theme.getElementsByTagName('a:theme').item(0)?.getAttribute('name') ?? ''
+    );
   }
 
   static async readCSldName(archive: IArchive, path: string): Promise<string> {
     const xml = await XmlHelper.getXmlFromArchive(archive, path);
-    return xml.getElementsByTagName('p:cSld').item(0)?.getAttribute('name') ?? '';
+    return (
+      xml.getElementsByTagName('p:cSld').item(0)?.getAttribute('name') ?? ''
+    );
   }
 
   /**

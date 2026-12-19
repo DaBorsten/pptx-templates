@@ -210,18 +210,24 @@ export default class ModifyTextHelper {
    */
   static setSuperscript =
     (isSuperscript: boolean) =>
-      (element: XmlElement): void => {
-        ModifyXmlHelper.attribute('baseline', isSuperscript ? '30000' : '0')(element);
-      };
+    (element: XmlElement): void => {
+      ModifyXmlHelper.attribute(
+        'baseline',
+        isSuperscript ? '30000' : '0',
+      )(element);
+    };
 
   /**
    * Set subscript attribute on text
    */
   static setSubscript =
     (isSubscript: boolean) =>
-      (element: XmlElement): void => {
-        ModifyXmlHelper.attribute('baseline', isSubscript ? '-25000' : '0')(element);
-      };
+    (element: XmlElement): void => {
+      ModifyXmlHelper.attribute(
+        'baseline',
+        isSubscript ? '-25000' : '0',
+      )(element);
+    };
 
   /**
    * Set strikethrough attribute on text
@@ -299,7 +305,7 @@ export default class ModifyTextHelper {
 
         const existingBuBlip = pPr.getElementsByTagName('a:buBlip')[0];
         if (existingBuBlip) {
-          XmlHelper.remove(existingBuBlip)
+          XmlHelper.remove(existingBuBlip);
         }
       });
     };

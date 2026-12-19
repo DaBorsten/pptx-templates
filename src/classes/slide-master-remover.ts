@@ -8,7 +8,8 @@ import IArchive from '../interfaces/iarchive';
 import { RootPresTemplate } from '../interfaces/root-pres-template';
 import { XmlDocument, XmlElement } from '../types/xml-types';
 
-const REL_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+const REL_TYPE =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
 
 /**
  * Directories whose `_rels` parts can reference a theme. A theme is only

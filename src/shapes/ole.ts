@@ -54,10 +54,9 @@ export class OLEObject extends Shape implements IShapeAction {
   private getFreeTargetFile(sourceFilePath: string): string {
     const ext = this.getFileExtension(sourceFilePath);
     const base =
-      path.basename(sourceFilePath, path.extname(sourceFilePath)).replace(
-        /\d+$/,
-        '',
-      ) || 'oleObject';
+      path
+        .basename(sourceFilePath, path.extname(sourceFilePath))
+        .replace(/\d+$/, '') || 'oleObject';
     for (let n = 1; ; n++) {
       const candidate = PptPaths.embedding(`${base}${n}${ext}`);
       if (!this.targetArchive.fileExists(candidate)) return candidate;
@@ -218,7 +217,10 @@ export class OLEObject extends Shape implements IShapeAction {
     for (let i = 0; i < relationships.length; i++) {
       if (relationships[i].getAttribute('Id') === this.sourceRid) {
         relationships[i].setAttribute('Id', this.createdRid);
-        relationships[i].setAttribute('Target', XmlHelper.sanitizeAttr(newTarget));
+        relationships[i].setAttribute(
+          'Target',
+          XmlHelper.sanitizeAttr(newTarget),
+        );
         relationshipUpdated = true;
         break;
       }
