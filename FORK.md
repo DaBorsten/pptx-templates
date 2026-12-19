@@ -19,7 +19,7 @@ bash tools/fork/sync-upstream.sh        # merges upstream/main into main
 ```
 
 The script fetches `upstream`, merges, regenerates `AI-INSTRUCTOR.md`
-(generated file, never resolved by hand), then runs `tsc` and `bun run test`. It
+(generated file, never resolved by hand), then runs `bun run typecheck` and `bun run test`. It
 does not push. With `rerere` enabled, a conflict you resolved once is
 resolved automatically the next time.
 
@@ -58,7 +58,7 @@ an added line, and no upstream line is changed:
 ### Upstream lines the fork changes (dependency updates, bug fixes)
 
 The fork runs newer dependencies than upstream (pptxgenjs 4, TypeScript 7,
-oxlint), and fixes a few upstream bugs that cannot be fixed from
+`bun lint`), and fixes a few upstream bugs that cannot be fixed from
 `src/extensions/` (copying embedded objects, notes cleanup). These lines are
 changed, not only added, and may conflict on a merge:
 
@@ -90,11 +90,11 @@ changed, not only added, and may conflict on a merge:
 | `website/docusaurus.config.ts` | `customCss` becomes an array (`custom.css`, `fork-theme.css`); `prism.theme`/`darkTheme` point at the fork's `monoLight`/`monoDark` | the fork's docs design; `custom.css` stays untouched and `fork-theme.css` loads after it |
 | `website/docusaurus.config.ts` | `sidebarPath` → `./src/fork/sidebars.ts`; navbar `items: [ … ]` wrapped in `forkNavbarItems([ … ])` | `src/fork/sidebars.ts` reads upstream's `sidebars.ts` and only regroups it into labelled sections (doc ids unknown to it land in "More", so new upstream pages still show up; `sidebars.ts` stays the place to register pages). `forkNavbarItems` adds the version badge and turns npm/GitHub into icons; the upstream item list inside stays unchanged |
 | `website/package.json` | `@fontsource-variable/geist`, `@fontsource-variable/geist-mono` (added, not changed) | self-hosted fonts for the docs design, no request to an outside font host |
-| `package.json` | `typescript` → `npm:@typescript/typescript6`, `@typescript/native` → `npm:typescript@^7` (added) | `tsc` (typecheck, build) is TypeScript 7; `ts-jest`, `ts-node` and the docs-examples test need the 6.0 API, which 7.0 does not ship |
-| `eslint.config.mjs` (deleted), `.oxlintrc.json` (new), `package.json` | ESLint replaced by oxlint with the same rules; `no-dupe-args` and `no-octal` are left to the parser; `eslint-plugin-unused-imports` runs as an oxlint JS plugin; one rule is off for an upstream file oxlint reports and ESLint did not | about 5× faster lint; `sync-upstream.sh` keeps the ESLint config deleted |
+| `package.json` | `typescript` → `npm:@typescript/typescript6`, `@typescript/native` → `npm:typescript@^7` (added) | `tsc` (build) is TypeScript 7, like `bun check` (typecheck); `ts-jest`, `ts-node` and the docs-examples test need the 6.0 API, which 7.0 does not ship |
+| `eslint.config.mjs` (deleted), `.oxlintrc.json` (new), `package.json` | ESLint replaced by `bun lint` (reads the oxlint config) with the same rules; `no-dupe-args` and `no-octal` are left to the parser; `eslint-plugin-unused-imports` runs as a JS plugin; one rule is off for an upstream file oxlint reports and ESLint did not | about 5× faster lint; `sync-upstream.sh` keeps the ESLint config deleted |
 | `package.json` | script `check:powerpoint` (added, not changed) | opens the test outputs in a local PowerPoint, see `tools/fork/check-powerpoint.ps1` |
 | `package.json`, `docs/testing.md`, `.gitignore` | scripts `typecheck`, `check` (all local checks in one) and `render` (any deck to PNGs, `tools/fork/render-pptx.mjs`); a docs section on `render`; `__tests__/render-output/` ignored (added, not changed) | agents run one command before calling work done, and can look at the slides they generate |
-| `package.json`, `.github/workflows/ci.yml` | script `format:check` and a CI step running it (added, not changed) | Prettier was not enforced anywhere; the check covers `src/extensions/` only, so upstream files keep upstream's formatting |
+| `package.json`, `.github/workflows/ci.yml` | script `format:check` and a CI step running it (added, not changed) | `bun fmt` reads `.prettierrc`; formatting was not enforced anywhere; the check covers `src/extensions/` only, so upstream files keep upstream's formatting |
 | `src/helper/xml-relationship-helper.ts` | `targetMatchesRelationship`: a `package` relationship matches by its path, not always | bug fix: an embedded Excel/Word object on a slide was taken for a chart (`chart0.xml` crash); candidate for upstream |
 | `src/shapes/ole.ts` | `getAllOnSlide` also returns embedded `package` relationships and skips external links; the copy gets a free name after the source (not `oleObject<rId>`), its extension and the source's content type (upstream numbers it `oleObject<n>` instead; the merge kept the fork's naming and took upstream's relationship type for the new rel) | bug fix: embedded documents were not copied, and OLE copies of different slides overwrote each other; candidate for upstream |
 | `src/helper/content-tracker.ts` | `files` also tracks `ppt/slides/_rels`, `ppt/notesSlides`, `ppt/notesSlides/_rels` | bug fix: cleanup left the notes of removed slides in the output (notes of `HIDE-SLIDE` slides); candidate for upstream |
