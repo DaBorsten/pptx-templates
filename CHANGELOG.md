@@ -6,6 +6,8 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-19
+
 ### Security
 
 - `checkTemplate` and `untrustedTemplate` use the event-based XML parser
@@ -771,7 +773,8 @@ for that history.
   into one `.png` part. The fallback now gets the same placeholder PNG that
   pptxgenjs 3.12 wrote.
 
-[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/DaBorsten/pptx-templates/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.0...v0.5.1
