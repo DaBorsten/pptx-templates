@@ -142,6 +142,7 @@ changed, not only added, and may conflict on a merge:
 | `src/helper/multitext-helper.ts` (template relationship IDs) | Accepts the template renderer's optional ID allocator for HTML hyperlinks. | Interleaved LINK, HTML and IMAGE tags need unique IDs without scanning all preceding relationships for every link. |
 | `src/helper/image-dimensions.ts` (JPEG markers) | Skip padding between JPEG segments when looking for dimensions. | IMAGE now checks dimensions even for explicitly sized pictures and must keep accepting padded JPEGs. |
 | `package.json`, `bun.lock` (upload checks) | Add the `saxes` runtime dependency. | Read decoded XML attributes without allocating a DOM for every inspected part. |
+| `.nodemonignore`, `.idea/` (deleted), `package.json` | nodemon config and WebStorm profile deleted; `@types/xmldom` removed | nodemon is not used anymore; `@xmldom/xmldom` ships its own types, `@types/xmldom` describes the old `xmldom` package |
 
 If upstream ever ships a helper with the same name as a fork helper,
 upstream's version wins (it comes later in the `modify` object). The tests
