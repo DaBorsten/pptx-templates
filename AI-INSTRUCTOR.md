@@ -591,6 +591,8 @@ Good to know:
 - The input has to be wrapped in `<html><body>…</body></html>`, and is parsed as
   XML: quote your attributes and close your container tags, as WYSIWYG editors
   do. `&nbsp;`, `&amp;` and an unclosed `<br>` are fine.
+- The content of `<style>`, `<script>`, `<head>` and `<title>` is skipped. HTML
+  without any text leaves one empty paragraph.
 - Colors can be written in any CSS notation (`#f00`, `red`, `rgb(255,0,0)`) and
   are normalized to the 6-digit hex OOXML requires.
 - Relative font sizes (`em`, `%`) are ignored rather than guessed, leaving the
@@ -743,7 +745,9 @@ If a block opens in a cell and is not closed in that same cell, it spans
 table rows. `{{FOR row IN rows}}` in the first cell and `{{END-FOR}}` in the
 last cell of a row repeats that row once per entry. An `IF` placed the same
 way keeps or removes the row. A row that holds nothing but control tags is
-dropped. `ELSE` cannot span rows. Merged cells (`rowSpan`) are not adjusted,
+dropped; its `EXEC`s still run. An `EXEC` before a `FOR` or `IF` that spans
+rows runs before it, one behind the `END-FOR` or `END-IF` after it.
+`ELSE` cannot span rows. Merged cells (`rowSpan`) are not adjusted,
 and the table frame's height is set to the sum of its row heights.
 
 Markers like `{{each:row}}` for `modify.setTable`'s `expand` (nested
@@ -946,6 +950,10 @@ are rejected as well:
 - `compile` on a `RegExp` from the data, which would rebuild it from a string
   (also permitted by `allowStringPatterns`).
 - `repeat`, `padStart` and `padEnd` for more than 1,000,000 characters.
+- List methods on an object that is not a list, and text methods on an
+  object that is not text.
+- A function named `then` in an object of the template, which would make it a
+  promise.
 
 These checks also apply when such a method is passed on as a callback
 (`list.map(''.match, text)`).
@@ -958,9 +966,18 @@ if you pass `Object` or `Reflect` in. Other `Object` helpers (`keys`,
 
 Each evaluation of one expression has a budget: at most 1,000,000 steps
 (arrow function bodies included) and at most 20,000,000 characters or list
-items in the strings and lists it produces. One renderer runs at most
+items in the strings and lists it produces. Functions written in the
+template keep this budget when they are called later. Searches (`includes`,
+`indexOf`, `split`, `replace`, …) and lists inside lists turned into text
+count by the size of what they read. An expression has at most 10,000
+characters. One renderer runs at most
 200,000 `FOR` iterations in total, nested loops included. Going past a limit
 is a render error.
+
+What a deck writes counts against `limits.evaluationOutput` (100 million by
+default) as well: inserted text that its expression has not paid for yet, such
+as a stored text inserted many times, and what a loop repeats, at 1 per
+character and 20 per XML element. Text outside of loops is free.
 
 #### Templates you did not write
 
@@ -1032,7 +1049,7 @@ pres.addSlide('TextReplace.pptx', 1, (slide) => {
 | `limits` | see [untrusted input](https://daborsten.github.io/pptx-templates/browser.md#untrusted-input) | How large a template may be and how much its expressions may compute for a deck; raise a limit or set it to `Infinity` for trusted templates |
 | `allowedLinkSchemes` | | Schemes `{{LINK}}` and `<a href>` in `{{HTML}}` may use besides `http`, `https`, `mailto` and `tel`, e.g. `['file']`. See [allowed link schemes](https://daborsten.github.io/pptx-templates/hyperlinks.md#allowed-link-schemes) |
 | `rejectNullish` | `false` | Throw when an insertion is `null` or `undefined` |
-| `errorHandler(error, command)` | | Called when a command fails. Its return value is used instead (inserted text, condition, list, …) |
+| `errorHandler(error, command)` | | Called when a command fails. Its return value is used instead (inserted text, HTML, condition, list, …). For `LINK`, a value that is no valid link is inserted as text; a picture that fails is left out |
 | `failFast` | `true` | `false`: keep going and throw one error listing all failed commands at the end |
 | `processLineBreaks` | `true` | Turn `\n` in inserted values into line breaks |
 | `fixSmartQuotes` | `false` | Replace typographic quotes (`“ ” „ ‘ ’ ‚`) with straight ones before parsing, as in docx-templates |
@@ -1255,6 +1272,9 @@ longer than the line by characters, and a line height of 1.2 × the font size
 (× the line spacing). Text around the loop, such as a heading above it,
 counts as well. The copies are thrown away; `EXEC` assignments of these trial
 renders are undone, so a counter in the loop counts every entry once.
+An entry that renders nothing, because an `{{IF}}` in the loop leaves it out,
+takes no room. A box in a group that was resized is measured at the size it
+is shown at.
 Boxes that are the same apart from their position and name, such as three
 equal columns, share one measurement. Each box is measured by itself when
 the loop contains an `HTML` tag or an `errorHandler` is set, since those
@@ -1363,8 +1383,9 @@ cache the copies of the slide share one measurement instead of each
 measuring the whole list again. Use a `new FlowCache()` per template slide
 and set of data. `renderDeck` does this by itself.
 
-`flowRest(list)` returns the entries after the current slide, for example
-for a note at the bottom:
+`flowRest(list)` returns the entries that neither this slide nor one before
+it shows (one that is too large for every box is always among them), for
+example for a note at the bottom:
 
 ```text
 {{IF flowRest(items).length}}{{flowRest(items).length}} more on the next slide{{END-IF}}
@@ -1372,8 +1393,9 @@ for a note at the bottom:
 
 Rendered without `flowPage` (a single `addSlide`), the entries that need
 another slide are left out and a warning is logged. An entry too large for
-every box is left out as well, also by `renderDeck`. `flowOverflow: 'error'`
-turns these warnings into errors:
+every box is left out as well, also by `renderDeck`; the entries after it
+are placed as usual, and the warning names it. `flowOverflow: 'error'` turns
+these warnings into errors:
 
 ```ts
 import { modify } from 'pptx-templates';
@@ -1433,7 +1455,10 @@ as not shown. The second slide repeats as usual while projects are left.
   scale PowerPoint stored in the file; "Resize shape to fit text" is ignored,
   the box keeps its size.
 - Not supported: vertical text, text that does not wrap, columns inside one
-  text box, and `flow()` in tables.
+  text box (set on the box or inherited from the layout), and `flow()` in
+  tables.
+- The [linter](https://daborsten.github.io/pptx-templates/template-lint.md) reports `flow()` in a table or within a
+  paragraph, several lists in one box and an invalid number of entries.
 - Use `slide.modify(modify.renderTemplate(…))`. With `modifyElement()`, the
   layout and master of the slide are not available, and inherited formatting
   falls back to defaults.
@@ -1681,6 +1706,7 @@ or clicked, and names all it found in the error. Keep a kind you trust with
 | `linkedFiles` | files loaded when the deck opens: linked pictures, OLE objects, chart workbooks. A UNC path among them sends the Windows credentials of whoever opens the deck |
 | `links` | hyperlinks of the template with a scheme not in `allowedLinkSchemes` |
 | `actions` | click actions that start programs, run macros or open files (`ppaction://program`, `macro`, `ole`, `hlinkfile`, `hlinkpres`) |
+| `webExtensions` | Office add-ins (web extensions): a task pane can open with the deck and load an add-in from a catalog the template names, also on a share |
 | `dtd` | a DTD, which OOXML does not allow |
 
 ```ts
@@ -1690,6 +1716,10 @@ const upload = new Uint8Array(await (await fetch('/upload')).arrayBuffer());
 // think-cell charts are OLE objects
 const pptx = await renderDeck(upload, {}, { untrustedTemplate: { allow: ['oleObjects'] } });
 ```
+
+An XML part counts as one whatever its name (`layout2.dat`). It must be in
+UTF-8 or UTF-16, as OOXML requires: a part that declares another encoding
+than its bytes have is refused, also with `allow`.
 
 `allow` with a kind it does not know fails, so a typo does not turn a
 check off. `checkTemplate` lists what `untrustedTemplate` would reject,
@@ -1717,7 +1747,7 @@ raised, `Infinity` turns it off:
 | `xmlPartSize` | 16 MB | bytes of one XML part, by its zip header (XML takes up to 36 times its size once parsed) |
 | `xmlTotalSize` | 64 MB | bytes of all XML parts |
 | `totalSize` | 4 GB | bytes of all parts |
-| `entries` | 100,000 | entries of the zip |
+| `entries` | 100,000 | entries of the zip, counted before it is loaded |
 | `evaluationSteps` | 50 million | steps of all template expressions of a deck together |
 | `evaluationOutput` | 100 million | characters and list items they produce together |
 | `flowPages` | 1000 | copies `flow()` makes of one slide |
@@ -1730,6 +1760,10 @@ const pptx = await renderDeck(template, { items: [] }, {
   limits: { xmlTotalSize: 256 * 1024 ** 2, flowPages: Infinity },
 });
 ```
+
+A part counts as XML by its name (`.xml`, `.rels`, `.vml`) or because it
+starts as XML, which includes SVG pictures. A zip whose entry names take more
+than 16 MB together, or whose entries share a local header, is always refused.
 
 The evaluation limits include the work of checking `HIDE-SLIDE` in the
 notes, measuring `flow()` lists and rendering the output. The expression
@@ -1896,6 +1930,10 @@ deck.pptx
                            ~~~~~~
 ```
 
+A file can be a pattern: `*` matches any part of a name, `**` any number of
+folders. This also works in cmd and PowerShell, which do not expand patterns
+themselves. `usage` and `init` take patterns as well.
+
 In a terminal, errors and the underline are red, warnings yellow, and the
 rule name and `tag:`/`hint:` labels dimmed. Colors are off when the output is
 piped, when `NO_COLOR` is set, or with `--no-color`; `--color` or
@@ -1981,12 +2019,12 @@ npx pptx-templates lint --config other.json
 
 | Rule | Severity | Finds |
 |---|---|---|
-| `syntax` | error | Tags that cannot be parsed. The hint names the usual cause: quotes or characters replaced by AutoCorrect (`(c)` → `©`, `...` → `…`, `->` → `→`), `=` instead of `==`, `AND` instead of `&&`, a misspelled command (`{{END IF}}`, `{{FOR x items}}`). Also blocked keys like `constructor` or `__proto__`, which `renderTemplate` would only reject while rendering |
+| `syntax` | error | Tags that cannot be parsed. The hint names the usual cause: quotes or characters replaced by AutoCorrect (`(c)` → `©`, `...` → `…`, `->` → `→`), `=` instead of `==`, `AND` instead of `&&`, a misspelled command (`{{END IF}}`, `{{FOR x items}}`). Also blocked keys like `constructor` or `__proto__`, which `renderTemplate` would only reject while rendering, and a second argument of `flow()` that is no number of entries |
 | `unterminated-tag` | error | `{{` without `}}` or the other way round. Often a tag split by a line break (Shift+Enter) or by Enter. Such text stays in the output as it is |
 | `unclosed-block` | error | `IF`/`FOR` without `END-IF`/`END-FOR` in the same shape or table |
 | `unmatched-tag` | error | `END-IF`, `END-FOR`, `ELSE`, `ELSE-IF` without an opening tag, or an `ELSE` after `ELSE` |
 | `unknown-alias` | error | `{{*name}}` without `{{ALIAS name …}}` on the slide |
-| `unsupported-location` | error | `IMAGE` in a table cell, `IMAGE` in a placeholder that inherits its position from the layout, `ELSE` that spans table rows |
+| `unsupported-location` | error | `IMAGE` in a table cell, `IMAGE` in a placeholder that inherits its position from the layout, `ELSE` that spans table rows, [`flow()`](https://daborsten.github.io/pptx-templates/text-flow.md) in a table, within a paragraph or over several lists in one text box |
 | `unsupported-location` | warning | Tags in slide layouts, masters, speaker notes, charts and SmartArt. `renderTemplate` does not render them, so they stay as they are. `{{HIDE-SLIDE …}}` belongs into the speaker notes (checked there like any expression) and is reported everywhere else |
 | `unknown-variable` | warning | A name that is not in `data`/`schema`/`additionalJsContext` and not defined by `FOR`, `EXEC` or an arrow function |
 | `unknown-property` | warning | A property path that does not exist, including methods: `user.name.lenght` on a string |
@@ -2163,7 +2201,7 @@ created  data/example.json  2 top-level field(s) from 2 file(s)
 ```
 
 If the file exists, `init` completes it instead of replacing it: values you
-filled in stay, only fields that are missing are added, and list entries
+filled in stay (numbers with all their digits), only fields that are missing are added, and list entries
 that are objects each get the missing fields. An empty list stays empty.
 Run it again after you add tags:
 
@@ -2216,6 +2254,9 @@ slide.modifyElement('TableDefault', [
   }),
 ]);
 ```
+
+A `background` in a cell's `styles` replaces the fill of the cell, whatever kind
+it is in the template; borders keep their color.
 
 Data that is **narrower** than the template table trims the table to the data:
 surplus grid columns and their cells are removed, and a row that is shorter than
@@ -2296,6 +2337,10 @@ Additional convenience methods:
 All data and styles of a chart can be modified. Please note that if your template contains more data than your data object, Automizer will remove these extra nodes. Conversely, if you provide more data, new nodes will be cloned from the first existing one in the template.
 
 Note that the chart has to be a **native chart** in the template.
+
+An empty `categories` array empties the chart: no point of the template is left.
+Series with the same label are fine on the slide; in the embedded workbook, whose
+table needs unique column names, the second `Total` is called `Total2`.
 
 ```ts
 // Modify an existing chart on an added slide.
@@ -2396,7 +2441,7 @@ slide.modifyElement('ColumnChart', [
 ]);
 ```
 
-- Data labels
+- Data labels. Attributes you leave out keep the value of the template.
 
 ```ts
 import { LabelPosition } from 'pptx-templates';
@@ -2450,6 +2495,7 @@ const chartInfo: ChartInfo = { series: [] };
 
 slide.modifyElement('ColumnChart', [
   // read the raw rows of the embedded workbook into workbookData
+  // (an empty cell is null)
   read.readWorkbookData(workbookData),
   // read series colors and the detected chart type into chartInfo
   read.readChartInfo(chartInfo),
@@ -3451,11 +3497,17 @@ This generator can only be used on the server-side and requires a [Node.js](http
 
 ### Shape Types
 
-At the moment, you might encounter difficulties with special shape types that require additional relations (e.g., hyperlinks, video and audio may not work correctly). However, most shape types, including connection shapes, tables, and charts, are already supported. If you encounter any issues, please feel free to [report any issue](https://github.com/DaBorsten/pptx-templates/issues/new).
+Most shape types are supported, including connection shapes, tables, charts, diagrams, pictures, video and audio, also several of them in one group. OLE objects (such as an embedded Excel sheet) are copied with their slide, but cannot be added to another slide with `addElement()`. If you encounter any issues, please feel free to [report any issue](https://github.com/DaBorsten/pptx-templates/issues/new).
 
 ### Chart Types
 
 Extended chart types, like waterfall or map charts, are basically supported. You might need additional modifiers to handle extended properties, which are not implemented yet. Please help to improve `pptx-templates` and [report](https://github.com/DaBorsten/pptx-templates/issues/new) issues regarding extended charts.
+
+A chart without an embedded workbook (linked data), or with a binary one (`.xlsb`, `.bin`), can be positioned and formatted, but `modify.setChartData()` and the other modifiers that write to the workbook throw an error. A custom callback gets `undefined` as its workbook argument.
+
+### Comments, tags and custom data
+
+`addSlide()` copies classic comments with their authors. Modern (threaded) comments, tags and custom XML data of a slide are not copied.
 
 ### Animations
 

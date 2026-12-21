@@ -39,6 +39,9 @@ slide.modifyElement('TableDefault', [
 ]);
 ```
 
+A `background` in a cell's `styles` replaces the fill of the cell, whatever kind
+it is in the template; borders keep their color.
+
 Data that is **narrower** than the template table trims the table to the data:
 surplus grid columns and their cells are removed, and a row that is shorter than
 the grid is padded with an empty clone of its last cell. Data that is **wider**

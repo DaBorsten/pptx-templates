@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { CliIO, printable, style } from '../template-lint/cli';
 import { writeFile } from '../template-lint/init-cli';
+import { readJsonFile } from '../template-lint/json-file';
 import { renderDeck, RenderDeckOptions } from './index';
 
 export const RENDER_USAGE = `Usage: pptx-templates render <file.pptx> --data <data.json> -o <out.pptx> [options]
@@ -114,7 +115,7 @@ const parseRenderArgs = (args: string[]): RenderArgs => {
 const readData = (file: string): Record<string, unknown> => {
   let value: unknown;
   try {
-    value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    value = readJsonFile(file);
   } catch (error) {
     throw new Error(`Cannot read data ${file}: ${(error as Error).message}`, {
       cause: error,

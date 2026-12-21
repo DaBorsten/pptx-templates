@@ -87,6 +87,7 @@ export class Master extends HasShapes implements IMaster {
     await this.checkIntegrity();
 
     await this.cleanSlide(this.targetPath);
+    await this.removeUncopiedRelations();
 
     await this.flushTargetXml();
   }
@@ -175,6 +176,15 @@ export class Master extends HasShapes implements IMaster {
       PptPaths.theme(themeSourceId),
       this.targetArchive,
       PptPaths.theme(themeTargetId),
+    );
+
+    // pictures in the theme's background fills
+    await XmlRelationshipHelper.copyPartRels(
+      this.sourceArchive,
+      PptPaths.theme(themeSourceId),
+      this.targetArchive,
+      PptPaths.theme(themeTargetId),
+      `theme-${themeTargetId}`,
     );
 
     await this.contentTypes.appendThemeToContentType(themeTargetId);

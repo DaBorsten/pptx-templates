@@ -29,14 +29,24 @@ import {
 import { modify } from '../index';
 import ModifyChartHelper from '../helper/modify-chart-helper';
 
+/**
+ * Stands in for the first category if there is none: the ranges and counts
+ * are written as usual, its point is removed with the surplus ones.
+ */
+const NO_CATEGORY: ChartCategory = { label: '', y: null, values: [] };
+const NO_POINT: ChartBubble = { x: null, y: null, size: null };
+
 export class ModifyChart {
   data: ChartData;
   height: number;
+  /** Rows a range covers: like in Excel, at least one, which may be blank. */
+  rangeHeight: number;
   width: number;
   columns: ChartColumn[];
 
   sharedStrings: XmlDocument;
   sharedStringCache: Record<string, number> = {};
+  lastSharedString: { element: XmlElement; index: number };
 
   workbook: ModifyXmlHelper;
   workbookTable: ModifyXmlHelper;
@@ -62,6 +72,7 @@ export class ModifyChart {
 
     this.columns = this.setColumns(slot);
     this.height = this.data.categories.length;
+    this.rangeHeight = Math.max(this.height, 1);
     this.width = this.columns.length;
   }
 
@@ -177,10 +188,10 @@ export class ModifyChart {
   }
 
   setValuesByCategory(cb: (col: ChartColumn) => ModificationTags): void {
-    this.data.categories.forEach((category, c) => {
-      this.columns
-        .filter((col) => col.chart)
-        .forEach((col) => {
+    const columns = this.columns.filter((col) => col.chart);
+    this.chart.cached(() => {
+      this.data.categories.forEach((category, c) => {
+        columns.forEach((col) => {
           if (category.values[col.series] === undefined) {
             throw new Error(
               `No value for category "${category.label}" at series "${col.label}".`,
@@ -191,10 +202,22 @@ export class ModifyChart {
 
           this.chart.modify(cb(col));
         });
+      });
+
+      if (!this.height) {
+        columns.forEach((col) => {
+          col.modTags = col.chart(NO_POINT, 0, NO_CATEGORY);
+          this.chart.modify(cb(col));
+        });
+      }
     });
   }
 
   setPointStyles(): void {
+    this.chart.cached(() => this.modifyPointStyles());
+  }
+
+  private modifyPointStyles(): void {
     this.data.categories.forEach((category, c) => {
       if (category.styles) {
         category.styles.forEach((style, s) => {
@@ -254,11 +277,22 @@ export class ModifyChart {
         })(null, this.chart.root as XmlDocument);
       }
 
-      this.data.categories.forEach((category, c) => {
-        this.chart.modify(
-          this.series(s, this.seriesDataLabelsRange(c, category.label)),
-        );
+      const categories = this.height ? this.data.categories : [NO_CATEGORY];
+      this.chart.cached(() => {
+        categories.forEach((category, c) => {
+          this.chart.modify(
+            this.series(s, this.seriesDataLabelsRange(c, category.label)),
+          );
+        });
       });
+      this.chart.modify(
+        this.series(s, {
+          'c15:datalabelsRange': {
+            isRequired: false,
+            ...this.slice('c:pt', this.height),
+          },
+        }),
+      );
     });
   };
 
@@ -426,54 +460,76 @@ export class ModifyChart {
         }
       }
 
-      this.sharedStringCache[label] = XmlHelper.appendSharedString(
-        this.sharedStrings,
-        label,
-      );
+      this.sharedStringCache[label] = this.appendSharedString(label);
     }
 
     return this.sharedStringCache[label];
   }
 
   setWorkbook(): void {
+    const headers = this.getHeaders();
     this.workbook.modify(this.spanString());
-    this.workbook.modify(this.rowAttributes(0, 1));
+    this.workbook.cached(() => {
+      this.workbook.modify(this.rowAttributes(0, 1));
 
-    this.data.categories.forEach((category, c) => {
-      const r = c + 1;
-      this.workbook.modify(this.rowLabels(r, category.label));
-      this.workbook.modify(this.rowAttributes(r, r + 1));
+      this.data.categories.forEach((category, c) => {
+        const r = c + 1;
+        this.workbook.modify(this.rowLabels(r, category.label));
+        this.workbook.modify(this.rowAttributes(r, r + 1));
 
-      this.columns.forEach((addCol) =>
-        addCol.worksheet(category.values[addCol.series], r, category),
-      );
+        this.columns.forEach((addCol) =>
+          addCol.worksheet(category.values[addCol.series], r, category),
+        );
+      });
+
+      headers.forEach((label, s) => {
+        this.workbook.modify(this.colLabel(s + 1, label));
+      });
     });
+  }
 
-    this.columns.forEach((addCol, s) => {
-      this.workbook.modify(this.colLabel(s + 1, addCol.label));
+  /**
+   * The header cells. The columns of a worksheet table need unique names
+   * that are not empty (case is ignored), otherwise Excel repairs the
+   * workbook: a second "Total" becomes "Total2", as in Excel.
+   */
+  getHeaders(): string[] {
+    const labels = this.columns.map((column) => column.label);
+    if (!this.workbookTable) {
+      return labels;
+    }
+
+    const firstColumn = this.workbookTable.root
+      .getElementsByTagName('tableColumn')
+      .item(0);
+    const used = new Set([
+      (firstColumn?.getAttribute('name') || '').toLowerCase(),
+    ]);
+    return labels.map((label) => {
+      const name = XmlHelper.sanitizeText(label) || ' ';
+      let unique = name;
+      for (let n = 2; used.has(unique.toLowerCase()); n++) {
+        unique = name + n;
+      }
+      used.add(unique.toLowerCase());
+      return unique;
     });
   }
 
   sliceWorkbook(): void {
-    this.data.categories.forEach((category, c) => {
-      const r = c + 1;
-      this.workbook.modify({
-        row: {
-          index: r,
-          ...this.slice('c', this.width + 1),
-        },
-      });
-    });
-
-    this.workbook.modify({
-      row: {
-        ...this.slice('c', this.width + 1),
-      },
-    });
-
     this.workbook.modify({
       sheetData: this.slice('row', this.height + 1),
     });
+
+    XmlHelper.modifyCollection(
+      this.workbook.root.getElementsByTagName('row'),
+      (row) => {
+        XmlHelper.sliceCollection(
+          row.getElementsByTagName('c'),
+          this.width + 1,
+        );
+      },
+    );
   }
 
   series = (index: number, children: ModificationTags): ModificationTags => {
@@ -695,10 +751,10 @@ export class ModifyChart {
             modify: ModifyXmlHelper.value(value, r),
           },
           'c15:f': {
-            modify: ModifyXmlHelper.range(0, this.height),
+            modify: ModifyXmlHelper.range(0, this.rangeHeight),
           },
           'c:ptCount': {
-            modify: ModifyXmlHelper.attribute('val', this.height),
+            modify: ModifyXmlHelper.attribute('val', this.rangeHeight),
           },
         },
       },
@@ -789,10 +845,10 @@ export class ModifyChart {
           ],
         },
         'cx:f': {
-          modify: ModifyXmlHelper.range(c, this.height),
+          modify: ModifyXmlHelper.range(c, this.rangeHeight),
         },
         'cx:lvl': {
-          modify: ModifyXmlHelper.attribute('ptCount', this.height),
+          modify: ModifyXmlHelper.attribute('ptCount', this.rangeHeight),
         },
       },
     };
@@ -822,10 +878,10 @@ export class ModifyChart {
           ),
         },
         'c:f': {
-          modify: ModifyXmlHelper.range(c, this.height),
+          modify: ModifyXmlHelper.range(c, this.rangeHeight),
         },
         'c:ptCount': {
-          modify: ModifyXmlHelper.attribute('val', this.height),
+          modify: ModifyXmlHelper.attribute('val', this.rangeHeight),
         },
       },
     };
@@ -845,8 +901,8 @@ export class ModifyChart {
               ),
               // A label always refers to a shared string.
               ModifyXmlHelper.attribute('t', 's'),
+              this.sharedString(label),
             ],
-            children: this.sharedString(label),
           },
         },
       },
@@ -880,8 +936,8 @@ export class ModifyChart {
               ),
               // A label always refers to a shared string.
               ModifyXmlHelper.attribute('t', 's'),
+              this.sharedString(label),
             ],
-            children: this.sharedString(label),
           },
         },
       },
@@ -905,8 +961,8 @@ export class ModifyChart {
               // A chart value is numeric, it must not point to a shared string,
               // e.g. if the cell was blank in the source worksheet.
               ModifyXmlHelper.removeAttribute('t'),
+              this.cellValue(ModifyChartHelper.parseCellValue(value)),
             ],
-            children: this.cellValue(ModifyChartHelper.parseCellValue(value)),
           },
         },
       },
@@ -930,24 +986,53 @@ export class ModifyChart {
       dimension: {
         modify: ModifyXmlHelper.attribute(
           'ref',
-          CellIdHelper.getSpanString(0, 1, this.width, this.height),
+          CellIdHelper.getSpanString(0, 1, this.width, this.rangeHeight),
         ),
       },
     };
   }
 
-  cellValue(value: number | string): ModificationTags {
-    return {
-      v: {
-        modify: ModifyTextHelper.content(value),
-      },
+  /** Replace the cell's content: a formula would overwrite the new value. */
+  cellValue =
+    (value: number | string): ModifyCallback =>
+    (cell) => {
+      Array.from(cell.childNodes).forEach((child) => {
+        if (child.nodeName === 'f' || child.nodeName === 'is') {
+          cell.removeChild(child);
+        }
+      });
+      const v =
+        XmlHelper.getFirstDirectChild(cell, ['v']) ||
+        (cell.insertBefore(
+          cell.ownerDocument.createElement('v'),
+          cell.firstChild,
+        ) as XmlElement);
+      ModifyTextHelper.content(value)(v);
     };
+
+  sharedString(label: string): ModifyCallback {
+    return this.cellValue(this.appendSharedString(label));
   }
 
-  sharedString(label: string): ModificationTags {
-    return this.cellValue(
-      XmlHelper.appendSharedString(this.sharedStrings, label),
-    );
+  /**
+   * `XmlHelper.appendSharedString` counts all strings on each call; further
+   * strings are appended as copies of the first one instead.
+   */
+  appendSharedString(label: string): number {
+    if (!this.lastSharedString) {
+      const index = XmlHelper.appendSharedString(this.sharedStrings, label);
+      const strings = this.sharedStrings.getElementsByTagName('si');
+      this.lastSharedString = { element: strings.item(index), index };
+      return index;
+    }
+
+    const { element, index } = this.lastSharedString;
+    const next = element.cloneNode(true) as XmlElement;
+    next.getElementsByTagName('t')[0].firstChild.textContent =
+      XmlHelper.sanitizeText(label);
+    element.parentNode.appendChild(next);
+    this.lastSharedString = { element: next, index: index + 1 };
+    return index + 1;
   }
 
   setWorkbookTable(): void {
@@ -955,7 +1040,7 @@ export class ModifyChart {
       table: {
         modify: ModifyXmlHelper.attribute(
           'ref',
-          CellIdHelper.getSpanString(0, 1, this.width, this.height),
+          CellIdHelper.getSpanString(0, 1, this.width, this.rangeHeight),
         ),
       },
       tableColumns: {
@@ -964,8 +1049,8 @@ export class ModifyChart {
     });
 
     this.setWorkbookTableFirstColumn();
-    this.columns.forEach((addCol, s) => {
-      this.setWorkbookTableColumn(s + 1, addCol.label);
+    this.getHeaders().forEach((label, s) => {
+      this.setWorkbookTableColumn(s + 1, label);
     });
   }
 

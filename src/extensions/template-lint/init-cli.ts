@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { CliIO, printable, style } from './cli';
-import { CONFIG_FILE, readConfig, resolveConfig } from './config';
+import { CONFIG_FILE, expandFiles, readConfig, resolveConfig } from './config';
+import { readText } from './json-file';
 import { templateDataSkeleton } from './lint';
 import { mergeDataSkeleton, TemplateDataSkeleton } from './skeleton';
 import { LintTemplateOptions } from './types';
@@ -105,14 +106,36 @@ const parseInitArgs = (args: string[]): InitArgs => {
 /** One data file and the decks whose tags fill it. */
 type Target = { out?: string; decks: string[]; options: LintTemplateOptions };
 
-const toJson = (data: unknown) => `${JSON.stringify(data, null, 2)}\n`;
+/** Marks a number kept as text; no text in a data file starts like this. */
+const NUMBER = '\u0000number:';
+
+/**
+ * Parses JSON with the numbers JavaScript writes differently (19-digit ids,
+ * `1.50`) as marked text, so toJson can write them back as they were.
+ */
+const parseKeepingNumbers = (text: string): unknown => {
+  JSON.parse(text); // the errors of the text itself
+  return JSON.parse(
+    text.replace(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g, (token) =>
+      token[0] === '"' || String(Number(token)) === token
+        ? token
+        : JSON.stringify(NUMBER + token),
+    ),
+  );
+};
+
+const toJson = (data: unknown) =>
+  `${JSON.stringify(data, null, 2).replace(
+    /"\\u0000number:([^"]*)"/g,
+    '$1',
+  )}\n`;
 
 /** Reads an existing data file; undefined if there is none. */
 const readExisting = (file: string): Record<string, unknown> | undefined => {
   if (!fs.existsSync(file)) return undefined;
   let value: unknown;
   try {
-    value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    value = parseKeepingNumbers(readText(file));
   } catch (error) {
     throw new Error(
       `Cannot read ${file}: ${(error as Error).message}; it was not changed`,
@@ -247,7 +270,11 @@ export const runInitCommand = async (
       targets = planned.targets;
     } else {
       targets = [
-        { out: parsed.out, decks: parsed.files, options: parsed.options },
+        {
+          out: parsed.out,
+          decks: expandFiles(parsed.files).files,
+          options: parsed.options,
+        },
       ];
     }
   } catch (error) {

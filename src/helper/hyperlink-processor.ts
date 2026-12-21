@@ -181,7 +181,7 @@ export class HyperlinkProcessor {
   static async copyMultipleHyperlinks(
     element: XmlElement,
     sourceArchive: IArchive,
-    sourceSlideNumber: number,
+    sourceRelPath: string,
     targetArchive: IArchive,
     targetSlideRelFile: string,
     sourceElement?: XmlElement,
@@ -208,7 +208,6 @@ export class HyperlinkProcessor {
         : hyperlinkRIds,
     );
 
-    const sourceRelPath = `ppt/slides/_rels/slide${sourceSlideNumber}.xml.rels`;
     const sourceRelDoc = await XmlHelper.getXmlFromArchive(
       sourceArchive,
       sourceRelPath,
@@ -303,7 +302,7 @@ export class HyperlinkProcessor {
         } else if (relType && !this.isHyperlinkRelType(relType)) {
           log.warn(
             `Hyperlink r:id="${rId}" resolves to a non-hyperlink relationship ` +
-              `(${relType}) on source slide ${sourceSlideNumber} — not copied`,
+              `(${relType}) in ${sourceRelPath} — not copied`,
           );
         }
       }

@@ -146,6 +146,8 @@ Good to know:
 - The input has to be wrapped in `<html><body>…</body></html>`, and is parsed as
   XML: quote your attributes and close your container tags, as WYSIWYG editors
   do. `&nbsp;`, `&amp;` and an unclosed `<br>` are fine.
+- The content of `<style>`, `<script>`, `<head>` and `<title>` is skipped. HTML
+  without any text leaves one empty paragraph.
 - Colors can be written in any CSS notation (`#f00`, `red`, `rgb(255,0,0)`) and
   are normalized to the 6-digit hex OOXML requires.
 - Relative font sizes (`em`, `%`) are ignored rather than guessed, leaving the

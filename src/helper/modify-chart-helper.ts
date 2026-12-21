@@ -19,6 +19,7 @@ import {
 import ModifyXmlHelper from './modify-xml-helper';
 import { XmlDocument, XmlElement } from '../types/xml-types';
 import { XmlHelper } from './xml-helper';
+import { C_DLBL_CHILD_ORDER } from './xml-elements';
 import ModifyColorHelper from './modify-color-helper';
 
 export default class ModifyChartHelper {
@@ -156,7 +157,7 @@ export default class ModifyChartHelper {
       ModifyChartHelper.setAxisRange({
         axisIndex: 1,
         min: 0,
-        max: data.categories.length,
+        max: Math.max(data.categories.length, 1),
       })(element, chart);
     };
 
@@ -241,9 +242,12 @@ export default class ModifyChartHelper {
           ?.textContent;
       };
 
-      const parseCell = (cell: XmlElement): string | number => {
+      const parseCell = (cell: XmlElement): string | number | null => {
         const type = cell.getAttribute('t');
-        const cellValue = cell.getElementsByTagName('v').item(0).textContent;
+        const cellValue = cell.getElementsByTagName('v').item(0)?.textContent;
+        if (!cellValue) {
+          return null;
+        }
         if (type === 's') {
           return getSharedString(Number(cellValue));
         } else {
@@ -577,7 +581,7 @@ export default class ModifyChartHelper {
 
     // Convert c:txPr to c:tx > c:rich so PowerPoint renders text runs.
     const txPr = element.getElementsByTagName('c:txPr')[0];
-    if (txPr) {
+    if (txPr && !element.getElementsByTagName('c:tx').length) {
       const tx = doc.createElement('c:tx');
       const rich = doc.createElement('c:rich');
 
@@ -586,8 +590,8 @@ export default class ModifyChartHelper {
       }
 
       tx.appendChild(rich);
-      txPr.parentNode.insertBefore(tx, txPr);
-      txPr.parentNode.removeChild(txPr);
+      XmlHelper.remove(txPr);
+      XmlHelper.insertInSchemaOrder(element, tx, C_DLBL_CHILD_ORDER);
     }
 
     const paragraphs = element.getElementsByTagName('a:p');
@@ -656,7 +660,7 @@ export default class ModifyChartHelper {
 
     r.appendChild(rPr);
     const t = doc.createElement('a:t');
-    t.textContent = labelStyle.suffix.text;
+    t.textContent = XmlHelper.sanitizeText(labelStyle.suffix.text);
     r.appendChild(t);
 
     const endParaRPr2 = p.getElementsByTagName('a:endParaRPr')[0];
@@ -681,7 +685,11 @@ export default class ModifyChartHelper {
           'c:numFmt',
         )[0];
         if (numFmt) {
-          element.insertBefore(numFmt.cloneNode(true), element.firstChild);
+          XmlHelper.insertInSchemaOrder(
+            element,
+            numFmt.cloneNode(true) as XmlElement,
+            C_DLBL_CHILD_ORDER,
+          );
         }
       }
     }

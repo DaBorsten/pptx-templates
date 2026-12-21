@@ -7,6 +7,10 @@ All data and styles of a chart can be modified. Please note that if your templat
 
 Note that the chart has to be a **native chart** in the template.
 
+An empty `categories` array empties the chart: no point of the template is left.
+Series with the same label are fine on the slide; in the embedded workbook, whose
+table needs unique column names, the second `Total` is called `Total2`.
+
 ```ts
 // Modify an existing chart on an added slide.
 pres.addSlide('charts', 2, (slide) => {
@@ -106,7 +110,7 @@ slide.modifyElement('ColumnChart', [
 ]);
 ```
 
-- Data labels
+- Data labels. Attributes you leave out keep the value of the template.
 
 ```ts
 import { LabelPosition } from 'pptx-templates';
@@ -160,6 +164,7 @@ const chartInfo: ChartInfo = { series: [] };
 
 slide.modifyElement('ColumnChart', [
   // read the raw rows of the embedded workbook into workbookData
+  // (an empty cell is null)
   read.readWorkbookData(workbookData),
   // read series colors and the detected chart type into chartInfo
   read.readChartInfo(chartInfo),

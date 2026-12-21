@@ -62,7 +62,7 @@ export class ContentTypeRegistry {
    * document, afterwards ids are incremented locally (the scan is O(n) in
    * appended slides, so rescanning per append made large decks O(n²)).
    */
-  private async getNextPresentationRelId(
+  async getNextPresentationRelId(
     rootArchive: IArchive,
   ): Promise<string> {
     const xml = await XmlHelper.getXmlFromArchive(
@@ -134,9 +134,15 @@ export class ContentTypeRegistry {
       file: PptPaths.presentation,
       assert: async (xml: XmlDocument) => {
         if (!this.getPresentationListElement(xml, 'p:sldIdLst')) {
-          XmlHelper.insertAfter(
+          XmlHelper.insertInSchemaOrder(
+            xml.documentElement as XmlElement,
             xml.createElement('p:sldIdLst'),
-            this.getPresentationListElement(xml, 'p:sldMasterIdLst'),
+            [
+              'p:sldMasterIdLst',
+              'p:notesMasterIdLst',
+              'p:handoutMasterIdLst',
+              'p:sldIdLst',
+            ],
           );
         }
       },

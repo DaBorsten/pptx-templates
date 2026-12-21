@@ -130,6 +130,7 @@ or clicked, and names all it found in the error. Keep a kind you trust with
 | `linkedFiles` | files loaded when the deck opens: linked pictures, OLE objects, chart workbooks. A UNC path among them sends the Windows credentials of whoever opens the deck |
 | `links` | hyperlinks of the template with a scheme not in `allowedLinkSchemes` |
 | `actions` | click actions that start programs, run macros or open files (`ppaction://program`, `macro`, `ole`, `hlinkfile`, `hlinkpres`) |
+| `webExtensions` | Office add-ins (web extensions): a task pane can open with the deck and load an add-in from a catalog the template names, also on a share |
 | `dtd` | a DTD, which OOXML does not allow |
 
 ```ts
@@ -139,6 +140,10 @@ const upload = new Uint8Array(await (await fetch('/upload')).arrayBuffer());
 // think-cell charts are OLE objects
 const pptx = await renderDeck(upload, {}, { untrustedTemplate: { allow: ['oleObjects'] } });
 ```
+
+An XML part counts as one whatever its name (`layout2.dat`). It must be in
+UTF-8 or UTF-16, as OOXML requires: a part that declares another encoding
+than its bytes have is refused, also with `allow`.
 
 `allow` with a kind it does not know fails, so a typo does not turn a
 check off. `checkTemplate` lists what `untrustedTemplate` would reject,
@@ -166,7 +171,7 @@ raised, `Infinity` turns it off:
 | `xmlPartSize` | 16 MB | bytes of one XML part, by its zip header (XML takes up to 36 times its size once parsed) |
 | `xmlTotalSize` | 64 MB | bytes of all XML parts |
 | `totalSize` | 4 GB | bytes of all parts |
-| `entries` | 100,000 | entries of the zip |
+| `entries` | 100,000 | entries of the zip, counted before it is loaded |
 | `evaluationSteps` | 50 million | steps of all template expressions of a deck together |
 | `evaluationOutput` | 100 million | characters and list items they produce together |
 | `flowPages` | 1000 | copies `flow()` makes of one slide |
@@ -179,6 +184,10 @@ const pptx = await renderDeck(template, { items: [] }, {
   limits: { xmlTotalSize: 256 * 1024 ** 2, flowPages: Infinity },
 });
 ```
+
+A part counts as XML by its name (`.xml`, `.rels`, `.vml`) or because it
+starts as XML, which includes SVG pictures. A zip whose entry names take more
+than 16 MB together, or whose entries share a local header, is always refused.
 
 The evaluation limits include the work of checking `HIDE-SLIDE` in the
 notes, measuring `flow()` lists and rendering the output. The expression

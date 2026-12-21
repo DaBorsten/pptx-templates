@@ -24,8 +24,10 @@ export default class ModifyPresentationHelper {
    */
   static sortSlides = (order: number[]) => (xml: XmlDocument) => {
     const slides = ModifyPresentationHelper.getSlidesCollection(xml);
-    order.map((index, i) => order[i]--);
-    XmlHelper.sortCollection(slides, order);
+    XmlHelper.sortCollection(
+      slides,
+      order.map((number) => number - 1),
+    );
   };
 
   /**
@@ -33,13 +35,14 @@ export default class ModifyPresentationHelper {
    * @param numbers Array of slide numbers, starting by 1
    */
   static removeSlides = (numbers: number[]) => (xml: XmlDocument) => {
-    const slides = ModifyPresentationHelper.getSlidesCollection(xml);
-    numbers.map((index, i) => numbers[i]--);
-    for (let i = 0; i <= slides.length; i++) {
-      if (numbers.includes(i)) {
-        XmlHelper.remove(slides[i]);
+    // a snapshot: the live collection moves up with every removed slide
+    XmlHelper.collectionToArray(
+      ModifyPresentationHelper.getSlidesCollection(xml),
+    ).forEach((slide, i) => {
+      if (numbers.includes(i + 1)) {
+        XmlHelper.remove(slide);
       }
-    }
+    });
   };
 
   /**
@@ -183,29 +186,71 @@ export default class ModifyPresentationHelper {
     i: number,
     archive: IArchive,
   ): Promise<void> {
-    const tracker = archive.contentTracker;
-    if (!tracker) {
-      return;
-    }
-    await tracker.analyzeContents(archive);
-
     const extensions = ['jpg', 'jpeg', 'png', 'gif', 'svg', 'emf'];
-    const keepFiles: string[] = [];
-
-    await tracker.collect('ppt/slides', 'image', keepFiles);
-    await tracker.collect('ppt/slideMasters', 'image', keepFiles);
-    await tracker.collect('ppt/slideLayouts', 'image', keepFiles);
-    // Images referenced by copied charts (e.g. scatter point markers) and by
-    // their user shapes drawings (e.g. a picture in a chart annotation).
-    await tracker.collect('ppt/charts', 'image', keepFiles);
-    await tracker.collect('ppt/drawings', 'image', keepFiles);
+    const usedMedia = await ModifyPresentationHelper.getUsedMedia(archive);
 
     await FileHelper.removeFromDirectory(archive, 'ppt/media', (file) => {
       const info = FileHelper.getFileInfo(file.name);
       return (
         extensions.includes(info.extension.toLowerCase()) &&
-        !keepFiles.includes(info.base)
+        !usedMedia.has(PptPaths.media(info.base))
       );
     });
+  }
+
+  /**
+   * The media files an element of any part in the package refers to, no
+   * matter whether the part was copied or belongs to the root template.
+   */
+  private static async getUsedMedia(archive: IArchive): Promise<Set<string>> {
+    const contentTypes = await XmlHelper.getXmlFromArchive(
+      archive,
+      PptPaths.contentTypes,
+    );
+    const parts = new Set(
+      XmlHelper.collectionToArray(
+        contentTypes.getElementsByTagName('Override'),
+      ).map((override) => override.getAttribute('PartName').substring(1)),
+    );
+    const used = new Set<string>();
+
+    for (const part of parts) {
+      const rels = PptPaths.relsOf(part);
+      if (!archive.fileExists(part) || !archive.fileExists(rels)) {
+        continue;
+      }
+      const media: { id: string; file: string }[] = [];
+      await XmlRelationshipHelper.getRelationshipItems(
+        archive,
+        rels,
+        (relationship) => {
+          if (relationship.getAttribute('TargetMode') === 'External') return;
+          const file = PptPaths.resolveTarget(
+            part.slice(0, part.lastIndexOf('/') + 1),
+            relationship.getAttribute('Target'),
+          );
+          if (file.startsWith(PptPaths.mediaDir + '/')) {
+            media.push({ id: relationship.getAttribute('Id'), file });
+          } else {
+            // a part without an Override, such as a .vml drawing
+            parts.add(file);
+          }
+        },
+      );
+      if (!media.length) {
+        continue;
+      }
+      // a vml drawing refers to its pictures by other attributes
+      const referencedIds = part.endsWith('.xml')
+        ? await XmlRelationshipHelper.getReferencedIds(archive, part)
+        : undefined;
+      media.forEach(({ id, file }) => {
+        if (!referencedIds || referencedIds.has(id)) {
+          used.add(file);
+        }
+      });
+    }
+
+    return used;
   }
 }

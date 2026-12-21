@@ -33,6 +33,7 @@ export class RelatedContentCopier {
           target: chart,
           sourceArchive: host.sourceArchive,
           sourceSlideNumber: host.sourceNumber,
+          sourcePath: host.sourcePath,
         },
         host.targetType,
       ).modifyOnAddedSlide(host.targetTemplate, host.targetNumber);
@@ -49,6 +50,7 @@ export class RelatedContentCopier {
           target: image,
           sourceArchive: host.sourceArchive,
           sourceSlideNumber: host.sourceNumber,
+          sourcePath: host.sourcePath,
         },
         host.targetType,
       ).modifyOnAddedSlide(host.targetTemplate, host.targetNumber);
@@ -68,6 +70,7 @@ export class RelatedContentCopier {
           target: diagram,
           sourceArchive: host.sourceArchive,
           sourceSlideNumber: host.sourceNumber,
+          sourcePath: host.sourcePath,
         },
         host.targetType,
       ).modifyOnAddedSlide(host.targetTemplate, host.targetNumber);
@@ -87,6 +90,7 @@ export class RelatedContentCopier {
           target: oleObject,
           sourceArchive: host.sourceArchive,
           sourceSlideNumber: host.sourceNumber,
+          sourcePath: host.sourcePath,
         },
         host.targetType,
         host.sourceArchive,
@@ -107,6 +111,7 @@ export class RelatedContentCopier {
           target: hyperlink,
           sourceArchive: host.sourceArchive,
           sourceSlideNumber: host.sourceNumber,
+          sourcePath: host.sourcePath,
           sourceRid: hyperlink.rId,
         },
         host.targetType,

@@ -109,6 +109,7 @@ export class SlideMasterRemover {
     let themeRemoved = false;
     if (themeNumber && !(await this.isThemeReferenced(themeNumber))) {
       await this.removePart(PptPaths.theme(themeNumber));
+      await this.removePart(PptPaths.relsOf(PptPaths.theme(themeNumber)));
       themeRemoved = true;
     }
 

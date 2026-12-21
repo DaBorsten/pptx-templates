@@ -15,10 +15,14 @@ import { GetRelationshipsCallback, Target } from '../types/types';
 import { log } from './logger';
 import IArchive from '../interfaces/iarchive';
 import { XmlRelationshipHelper } from './xml-relationship-helper';
+import { PptPaths } from './ppt-paths';
 import {
   ContentTypeExtension,
   ContentTypeMap,
 } from '../enums/content-type-map';
+
+/** Relationship parts whose absolute targets are already relative. */
+const relativeRels = new WeakSet<XmlDocument>();
 
 export class XmlHelper {
   static async modifyXmlInArchive(
@@ -41,7 +45,29 @@ export class XmlHelper {
     archive: IArchive,
     file: string,
   ): Promise<XmlDocument> {
-    return archive.readXml(file);
+    const xml = await archive.readXml(file);
+    if (file.endsWith('.rels') && !relativeRels.has(xml)) {
+      relativeRels.add(xml);
+      XmlHelper.makeTargetsRelative(file, xml);
+    }
+    return xml;
+  }
+
+  /**
+   * `/ppt/media/image1.png` and `../media/image1.png` name the same part.
+   * Some generators write the first, everything here expects the second.
+   */
+  private static makeTargetsRelative(file: string, xml: XmlDocument): void {
+    const partDir = file.slice(0, file.lastIndexOf('_rels/'));
+    for (const rel of Array.from(xml.getElementsByTagName('Relationship'))) {
+      const target = rel.getAttribute('Target');
+      if (
+        target?.startsWith('/') &&
+        rel.getAttribute('TargetMode') !== 'External'
+      ) {
+        rel.setAttribute('Target', PptPaths.relativeTarget(partDir, target));
+      }
+    }
   }
 
   static writeXmlToArchive(
@@ -397,18 +423,22 @@ export class XmlHelper {
     targetArchive: IArchive,
     extension: ContentTypeExtension,
   ): Promise<XmlElement | boolean> {
-    const contentType = ContentTypeMap[extension]
-      ? ContentTypeMap[extension]
-      : 'image/' + extension;
+    // extensions of [Content_Types].xml are compared case-insensitively
+    const key = extension.toLowerCase() as ContentTypeExtension;
+    const contentType = ContentTypeMap[key]
+      ? ContentTypeMap[key]
+      : 'image/' + key;
 
     return XmlHelper.appendIf({
       ...XmlHelper.createContentTypeChild(targetArchive, {
-        Extension: extension,
+        Extension: key,
         ContentType: contentType,
       }),
       tag: 'Default',
       clause: (xml: XmlDocument) =>
-        !XmlHelper.findByAttribute(xml, 'Default', 'Extension', extension),
+        !Array.from(xml.getElementsByTagName('Default')).some(
+          (item) => item.getAttribute('Extension')?.toLowerCase() === key,
+        ),
     });
   }
 

@@ -43,10 +43,6 @@
   // entries of this class were removed with the Modification-contract fixes:
   // both are inserted via insertInSchemaOrder now.
   {
-    "description": "unexpected child element 'http://schemas.openxmlformats.org/drawingml/2006/chart:tx'",
-    "part": "/ppt/charts/"
-  },
-  {
     "description": "unexpected child element 'http://schemas.openxmlformats.org/drawingml/2006/main:solidFill'",
     "part": "/ppt/charts/"
   },

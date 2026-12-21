@@ -92,6 +92,28 @@ export const A_SPPR_CHILD_ORDER = [
 ];
 
 /**
+ * Children of <c:dLbl> (CT_DLbl), in OOXML schema order.
+ */
+export const C_DLBL_CHILD_ORDER = [
+  'c:idx',
+  'c:delete',
+  'c:layout',
+  'c:tx',
+  'c:numFmt',
+  'c:spPr',
+  'c:txPr',
+  'c:dLblPos',
+  'c:showLegendKey',
+  'c:showVal',
+  'c:showCatName',
+  'c:showSerName',
+  'c:showPercent',
+  'c:showBubbleSize',
+  'c:separator',
+  'c:extLst',
+];
+
+/**
  * Children of <c:dLbls> (CT_DLbls), in OOXML schema order: the sparse
  * <c:dLbl> point overrides come first, followed by the group-level settings.
  */
@@ -264,27 +286,26 @@ export default class XmlElements {
 
   paragraphProps() {
     const p = this.element.getElementsByTagName('a:p').item(0);
-    p.appendChild(this.document.createElement('a:pPr'));
-    const paragraphRangeProps = this.element
-      .getElementsByTagName('a:pPr')
-      .item(0);
-
-    const endParaRPr = this.element
-      .getElementsByTagName('a:endParaRPr')
-      .item(0);
-    XmlHelper.moveChild(endParaRPr);
-
-    return paragraphRangeProps;
+    return p.insertBefore(
+      this.document.createElement('a:pPr'),
+      p.firstChild,
+    ) as XmlElement;
   }
 
   textRangeProps() {
     const rPr = this.document.createElement('a:rPr');
     const endParaRPr = this.element.getElementsByTagName('a:endParaRPr')[0];
-    rPr.setAttribute('lang', endParaRPr.getAttribute('lang'));
-    rPr.setAttribute(
-      'sz',
-      endParaRPr.getAttribute('sz') || this.defaultValues.size,
-    );
+    const lang = endParaRPr?.getAttribute('lang');
+    if (lang) {
+      rPr.setAttribute('lang', lang);
+    }
+    // without <a:endParaRPr> the size stays inherited
+    if (endParaRPr) {
+      rPr.setAttribute(
+        'sz',
+        endParaRPr.getAttribute('sz') || this.defaultValues.size,
+      );
+    }
 
     rPr.appendChild(this.line());
     rPr.appendChild(this.effectLst());

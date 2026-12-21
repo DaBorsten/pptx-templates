@@ -2,8 +2,20 @@ import { serializeXml } from '../../helper/xml-serializer';
 import { XmlElement } from '../../types/xml-types';
 import { log } from '../../helper/logger';
 import { FontRegistry, FontSource } from './fonts';
-import { measureParagraph, ParagraphMetrics, stackHeight } from './layout';
-import { BoxGeometry, ShapeStyles, SlideStyles } from './styles';
+import {
+  joinStacks,
+  measureParagraph,
+  Stack,
+  stackHeight,
+  stackOf,
+} from './layout';
+import {
+  BoxGeometry,
+  groupOf,
+  groupScale,
+  ShapeStyles,
+  SlideStyles,
+} from './styles';
 
 /** What the template renderer provides to `flow()`. */
 export type FlowHost = {
@@ -49,10 +61,10 @@ type Box = {
   name: string;
   geometry: BoxGeometry;
   /** Paragraphs that are not part of the loop, before and after it. */
-  head: ParagraphMetrics[];
-  tail: ParagraphMetrics[];
+  head: Stack;
+  tail: Stack;
   /** Paragraphs of each entry. */
-  entries: ParagraphMetrics[][];
+  entries: Stack[];
   /** false: `{ measure: false }`, entries are counted only. */
   measured: boolean;
 };
@@ -83,6 +95,8 @@ export type FlowPlan = {
   pages: Map<number, number[]>[];
   /** Per page: the index of the first entry after it. */
   ends: number[];
+  /** Indexes of the entries that fit into no box, ascending. */
+  unplaced: number[];
   /** Names of the boxes, for messages. */
   names: string[];
 };
@@ -178,8 +192,40 @@ export const flowPlanEntries = (plan: FlowPlan, page: number): unknown[] => {
   return [...indexes].sort((a, b) => a - b).map((i) => plan.list[i]);
 };
 
-const sameList = (a: unknown[], b: unknown[]): boolean =>
-  a.length === b.length && a.every((entry, i) => entry === b[i]);
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+/** Values compared per list before it counts as different. */
+const MAX_COMPARED = 1_000_000;
+
+/**
+ * Whether two lists hold the same data: `items.map(i => ({ … }))` in a tag
+ * builds new objects for every copy of the slide. Nested deeper than 10
+ * levels (or a cycle), or too large, they count as different and are
+ * measured again.
+ */
+export const sameData = (a: unknown, b: unknown): boolean => {
+  let left = MAX_COMPARED;
+  const same = (x: unknown, y: unknown, depth: number): boolean => {
+    if (Object.is(x, y)) return true;
+    if (!depth || --left < 0) return false;
+    if (Array.isArray(x) && Array.isArray(y)) {
+      return (
+        x.length === y.length && x.every((v, i) => same(v, y[i], depth - 1))
+      );
+    }
+    if (!isPlainObject(x) || !isPlainObject(y)) return false;
+    const keys = Object.keys(x);
+    return (
+      keys.length === Object.keys(y).length &&
+      keys.every((k) => Object.hasOwn(y, k) && same(x[k], y[k], depth - 1))
+    );
+  };
+  return same(a, b, 10);
+};
 
 const TOLERANCE = 0.01;
 const EMU_PER_PT = 12700;
@@ -194,12 +240,6 @@ const childOf = (parent: XmlElement | undefined, tagName: string) => {
 const emuAttr = (el: XmlElement | undefined, name: string): number =>
   Number(el?.getAttribute(name) ?? 0) / EMU_PER_PT;
 
-/** The nearest p:grpSp around a shape, if it is grouped. */
-const groupOf = (shape: XmlElement): XmlElement | undefined => {
-  const parent = shape?.parentNode as XmlElement;
-  return parent?.tagName === 'p:grpSp' ? parent : undefined;
-};
-
 /**
  * A point in the coordinates of `shape`'s parent, mapped onto the slide
  * through the transforms of the groups around it.
@@ -213,13 +253,10 @@ const toSlide = (
     const xfrm = childOf(childOf(group, 'p:grpSpPr'), 'a:xfrm');
     if (!xfrm) continue;
     const off = childOf(xfrm, 'a:off');
-    const ext = childOf(xfrm, 'a:ext');
     const chOff = childOf(xfrm, 'a:chOff');
-    const chExt = childOf(xfrm, 'a:chExt');
-    const scale = (e: string) =>
-      emuAttr(chExt, e) ? emuAttr(ext, e) / emuAttr(chExt, e) : 1;
-    x = emuAttr(off, 'x') + (x - emuAttr(chOff, 'x')) * scale('cx');
-    y = emuAttr(off, 'y') + (y - emuAttr(chOff, 'y')) * scale('cy');
+    const scale = groupScale(group);
+    x = emuAttr(off, 'x') + (x - emuAttr(chOff, 'x')) * scale.x;
+    y = emuAttr(off, 'y') + (y - emuAttr(chOff, 'y')) * scale.y;
   }
   return { x, y };
 };
@@ -234,8 +271,16 @@ export type FlowCall = {
   options?: string;
 };
 
-/** Calls of `flow(…)` (or `flowRest(…)`) in a text. */
-export const flowArguments = (text: string, name = 'flow'): FlowCall[] => {
+/**
+ * Calls of `flow(…)` (or `flowRest(…)`) in a text, and those directly
+ * inside one of them. Deeper ones are left out: `flow(flow(flow(…` would
+ * take time and memory in the square of its length.
+ */
+export const flowArguments = (
+  text: string,
+  name = 'flow',
+  nested = true,
+): FlowCall[] => {
   const args: FlowCall[] = [];
   const pattern = new RegExp(`(^|[^\\w$.])${name}\\s*\\(`, 'g');
   while (pattern.exec(text)) {
@@ -270,6 +315,9 @@ export const flowArguments = (text: string, name = 'flow'): FlowCall[] => {
       ...(limit ? { limit } : {}),
       ...(options ? { options } : {}),
     });
+    if (nested)
+      args.push(...flowArguments(text.slice(start, end), name, false));
+    pattern.lastIndex = end;
   }
   return args;
 };
@@ -379,8 +427,8 @@ export class TextFlow {
   }
 
   /**
-   * The entries of `list` after the rendered slide: on the next slides, or
-   * in none (they fit into no box).
+   * The entries of `list` that neither the rendered slide nor one before it
+   * shows: they are on the next slides, or on none (they fit into no box).
    */
   rest(list: unknown): unknown[] {
     const entries = this.toList(list);
@@ -395,10 +443,10 @@ export class TextFlow {
       throw new Error('flowRest(): no flow() over this list on the slide');
     }
     const end = plan.ends[Math.min(this.page, plan.ends.length - 1)] ?? 0;
-    return plan.list
-      .map((_, i) => i)
-      .slice(end)
-      .map((i) => (i < entries.length ? entries[i] : plan.list[i]));
+    return [
+      ...plan.unplaced.filter((i) => i < end),
+      ...Array.from({ length: plan.list.length - end }, (_, i) => end + i),
+    ].map((i) => (i < entries.length ? entries[i] : plan.list[i]));
   }
 
   /** How many slides the lists need (the longest one counts). */
@@ -496,7 +544,8 @@ export class TextFlow {
     }
     const signature = parts.join('\n');
     const cached = cache.plans.get(signature);
-    if (cached && sameList(cached.list, list)) return cached;
+    // With the list of this render: flowRest(list) finds its plan by it
+    if (cached && sameData(cached.list, list)) return { ...cached, list };
     const plan = await this.computePlan(key, list, limits, unmeasured);
     cache.plans.set(signature, plan);
     return plan;
@@ -522,63 +571,90 @@ export class TextFlow {
 
     const slots = this.slotsOf(boxes);
 
+    // In a card, the part of an entry has to fit into every box
+    const fits = (slot: Slot, filled: Stack[], entry: number) =>
+      slot.boxes.every(
+        (box, b) =>
+          !box.measured ||
+          stackHeight(
+            joinStacks(joinStacks(filled[b], box.entries[entry]), box.tail),
+          ) <=
+            box.geometry.height + TOLERANCE,
+      );
+    const headsOf = (slot: Slot) => slot.boxes.map((box) => box.head);
     const pages: Map<number, number[]>[] = [];
     const ends: number[] = [];
+    const unplaced: number[] = [];
     let next = 0;
-    // Fill the slots, then the same slots on the next slide, … until an
-    // entry fits into none of them (or all are placed)
-    for (;;) {
-      const start = next;
+    /** Leaves out the next entries as long as they fit into no empty slot. */
+    const skipUnplaceable = () => {
+      while (
+        next < list.length &&
+        !slots.some((slot) => fits(slot, headsOf(slot), next))
+      ) {
+        unplaced.push(next++);
+      }
+    };
+    // Fill the slots, then the same slots on the next slide, … until all
+    // entries are placed. Each slide takes one at least: the next entry fits
+    // into an empty slot.
+    skipUnplaceable();
+    do {
       const page = new Map<number, number[]>();
       for (const slot of slots) {
         const taken: number[] = [];
+        let filled = headsOf(slot);
         const limit = Math.min(
           ...slot.boxes.map((b) => limits.get(b.body) ?? Infinity),
         );
         while (next < list.length && taken.length < limit) {
-          // an entry too large for this slot tries the next one; in a
-          // card, its part has to fit into every box
-          const fits = slot.boxes.every(
-            (box) =>
-              !box.measured ||
-              stackHeight([
-                ...box.head,
-                ...[...taken, next].flatMap((i) => box.entries[i]),
-                ...box.tail,
-              ]) <=
-                box.geometry.height + TOLERANCE,
+          // an entry too large for this slot tries the next one
+          if (!fits(slot, filled, next)) break;
+          const entry = next++;
+          taken.push(entry);
+          filled = slot.boxes.map((box, b) =>
+            box.measured
+              ? joinStacks(filled[b], box.entries[entry])
+              : filled[b],
           );
-          if (!fits) break;
-          taken.push(next++);
+          skipUnplaceable();
         }
         slot.boxes.forEach((box) =>
           page.set(this.indexes.get(box.body), taken),
         );
       }
-      // a slide without progress: the next entry fits into no box
-      if (next === start && pages.length) break;
       pages.push(page);
       ends.push(next);
-      if (next >= list.length || next === start) break;
-    }
+    } while (next < list.length);
 
-    return { list, pages, ends, names: boxes.map((b) => b.name) };
+    return { list, pages, ends, unplaced, names: boxes.map((b) => b.name) };
   }
 
   /** Entries this render leaves out: a warning, or an error. */
   private reportOverflow(key: string, plan: FlowPlan): void {
-    const { list, pages, ends } = plan;
-    const placed = ends[ends.length - 1];
-    const unplaced = list.length - placed;
-    const shown = this.options.flowPage === undefined ? ends[0] : placed;
-    const missing = list.length - shown;
-    if (!missing) return;
+    const { list, pages, ends, unplaced } = plan;
+    const later =
+      this.options.flowPage === undefined
+        ? list.length - ends[0] - unplaced.filter((i) => i >= ends[0]).length
+        : 0;
+    if (!unplaced.length && !later) return;
     const where = `the text boxes ${plan.names.map((n) => `"${n}"`).join(', ')}`;
-    const message = unplaced
-      ? `flow(${key}): ${unplaced} of ${list.length} entries fit into none of ${where}.`
-      : `flow(${key}): ${missing} of ${list.length} entries do not fit into ${where}; ` +
-        `the list needs ${pages.length} slides. flowRest(…) returns the entries ` +
-        'that are left, renderDeck adds the slides (see countFlowPages).';
+    const numbers =
+      unplaced
+        .slice(0, 5)
+        .map((i) => i + 1)
+        .join(', ') + (unplaced.length > 5 ? ', …' : '');
+    const message = [
+      unplaced.length &&
+        `flow(${key}): ${unplaced.length} of ${list.length} entries fit into none ` +
+          `of ${where} and are left out (entry ${numbers}).`,
+      later &&
+        `flow(${key}): ${later} of ${list.length} entries do not fit into ${where}; ` +
+          `the list needs ${pages.length} slides. flowRest(…) returns the entries ` +
+          'that are left, renderDeck adds the slides (see countFlowPages).',
+    ]
+      .filter(Boolean)
+      .join(' ');
     if (this.options.flowOverflow === 'error') throw new Error(message);
     log.warn(message);
   }
@@ -629,8 +705,8 @@ export class TextFlow {
       body,
       name,
       geometry: geometry ?? { x: 0, y: 0, width: 0, height: 0 },
-      head: [],
-      tail: [],
+      head: stackOf([]),
+      tail: stackOf([]),
       entries: [],
       measured: false,
     };
@@ -667,25 +743,40 @@ export class TextFlow {
     if (known) return { body, name, geometry, ...known, measured: true };
 
     const measure = (paragraphs: XmlElement[]) =>
-      styles
-        .paragraphs(paragraphs)
-        .map((p) => measureParagraph(p, geometry.width));
+      stackOf(
+        styles
+          .paragraphs(paragraphs)
+          .map((p) => measureParagraph(p, geometry.width)),
+      );
     const xml = (p: XmlElement) => this.serializer.serializeToString(p);
 
-    // Without entries: the paragraphs around the loop. A body left empty
-    // keeps one empty paragraph, which is not there once entries are in.
+    // Without entries: the paragraphs around the loop
     let fixed = await this.host.renderCopy(body, []);
-    if (fixed.length === 1 && !textOf(fixed[0]).trim()) fixed = [];
-    const fixedXml = fixed.map(xml);
+    const isBlank = (paragraphs: XmlElement[]) =>
+      paragraphs.length === 1 && !textOf(paragraphs[0]).trim();
+    // A body left empty keeps one empty paragraph, which is not there once
+    // entries are in. A blank line of the template or the data looks the
+    // same, but only that one adds up when an entry is rendered twice.
+    const maybeEmpty = isBlank(fixed);
 
     const head: XmlElement[] = [];
     const tail: XmlElement[] = [];
-    const entries: ParagraphMetrics[][] = [];
+    const entries: Stack[] = [];
     let split: number | undefined;
     for (const entry of list) {
       const rendered = await this.host.renderCopy(body, [entry]);
+      if (maybeEmpty && (split === undefined || isBlank(rendered))) {
+        const twice = await this.host.renderCopy(body, [entry, entry]);
+        const added = twice.length - rendered.length;
+        if (!added) {
+          entries.push(stackOf([]));
+          continue;
+        }
+        if (split === undefined && rendered.length === added) fixed = [];
+      }
       // the loop's output sits between a common head and a common tail
       if (split === undefined) {
+        const fixedXml = fixed.map(xml);
         const renderedXml = rendered.map(xml);
         for (let k = 0; k <= fixed.length; k++) {
           const headMatches = fixedXml

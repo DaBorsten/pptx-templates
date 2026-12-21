@@ -85,7 +85,9 @@ If a block opens in a cell and is not closed in that same cell, it spans
 table rows. `{{FOR row IN rows}}` in the first cell and `{{END-FOR}}` in the
 last cell of a row repeats that row once per entry. An `IF` placed the same
 way keeps or removes the row. A row that holds nothing but control tags is
-dropped. `ELSE` cannot span rows. Merged cells (`rowSpan`) are not adjusted,
+dropped; its `EXEC`s still run. An `EXEC` before a `FOR` or `IF` that spans
+rows runs before it, one behind the `END-FOR` or `END-IF` after it.
+`ELSE` cannot span rows. Merged cells (`rowSpan`) are not adjusted,
 and the table frame's height is set to the sum of its row heights.
 
 Markers like `{{each:row}}` for `modify.setTable`'s `expand` (nested
@@ -288,6 +290,10 @@ are rejected as well:
 - `compile` on a `RegExp` from the data, which would rebuild it from a string
   (also permitted by `allowStringPatterns`).
 - `repeat`, `padStart` and `padEnd` for more than 1,000,000 characters.
+- List methods on an object that is not a list, and text methods on an
+  object that is not text.
+- A function named `then` in an object of the template, which would make it a
+  promise.
 
 These checks also apply when such a method is passed on as a callback
 (`list.map(''.match, text)`).
@@ -300,9 +306,18 @@ if you pass `Object` or `Reflect` in. Other `Object` helpers (`keys`,
 
 Each evaluation of one expression has a budget: at most 1,000,000 steps
 (arrow function bodies included) and at most 20,000,000 characters or list
-items in the strings and lists it produces. One renderer runs at most
+items in the strings and lists it produces. Functions written in the
+template keep this budget when they are called later. Searches (`includes`,
+`indexOf`, `split`, `replace`, …) and lists inside lists turned into text
+count by the size of what they read. An expression has at most 10,000
+characters. One renderer runs at most
 200,000 `FOR` iterations in total, nested loops included. Going past a limit
 is a render error.
+
+What a deck writes counts against `limits.evaluationOutput` (100 million by
+default) as well: inserted text that its expression has not paid for yet, such
+as a stored text inserted many times, and what a loop repeats, at 1 per
+character and 20 per XML element. Text outside of loops is free.
 
 ### Templates you did not write
 
@@ -374,7 +389,7 @@ pres.addSlide('TextReplace.pptx', 1, (slide) => {
 | `limits` | see [untrusted input](./browser.md#untrusted-input) | How large a template may be and how much its expressions may compute for a deck; raise a limit or set it to `Infinity` for trusted templates |
 | `allowedLinkSchemes` | | Schemes `{{LINK}}` and `<a href>` in `{{HTML}}` may use besides `http`, `https`, `mailto` and `tel`, e.g. `['file']`. See [allowed link schemes](./hyperlinks.md#allowed-link-schemes) |
 | `rejectNullish` | `false` | Throw when an insertion is `null` or `undefined` |
-| `errorHandler(error, command)` | | Called when a command fails. Its return value is used instead (inserted text, condition, list, …) |
+| `errorHandler(error, command)` | | Called when a command fails. Its return value is used instead (inserted text, HTML, condition, list, …). For `LINK`, a value that is no valid link is inserted as text; a picture that fails is left out |
 | `failFast` | `true` | `false`: keep going and throw one error listing all failed commands at the end |
 | `processLineBreaks` | `true` | Turn `\n` in inserted values into line breaks |
 | `fixSmartQuotes` | `false` | Replace typographic quotes (`“ ” „ ‘ ’ ‚`) with straight ones before parsing, as in docx-templates |

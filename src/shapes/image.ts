@@ -18,8 +18,32 @@ import { IShapeAction } from '../interfaces/ishape-action';
 import { RootPresTemplate } from '../interfaces/root-pres-template';
 import { ElementType } from '../enums/element-type';
 import IArchive from '../interfaces/iarchive';
-import { ContentTypeExtension } from '../enums/content-type-map';
+import {
+  ContentTypeExtension,
+  ContentTypeMap,
+} from '../enums/content-type-map';
 import { TargetByRelIdMap } from '../constants/constants';
+
+/** Elements that refer to a media file, and the attribute they do it by. */
+const MEDIA_REFERENCES = [
+  // An svg blip is nested inside the a:blip holding its png fallback and
+  // requires a relation of its own.
+  { tag: 'a:blip', attribute: 'r:embed' },
+  { tag: 'asvg:svgBlip', attribute: 'r:embed' },
+  { tag: 'p14:media', attribute: 'r:embed' },
+  { tag: 'a:audioFile', attribute: 'r:link' },
+  { tag: 'a:videoFile', attribute: 'r:link' },
+];
+/** The unedited original of a picture with an artistic effect. */
+const ORIGINAL_REFERENCE = { tag: 'a14:imgLayer', attribute: 'r:embed' };
+
+const MEDIA_RELATIONSHIPS = [
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/audio',
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/video',
+  'http://schemas.microsoft.com/office/2007/relationships/media',
+  'http://schemas.microsoft.com/office/2007/relationships/hdphoto',
+];
 
 export class Image extends Shape implements IImage, IShapeAction {
   extension: ContentTypeExtension;
@@ -119,7 +143,7 @@ export class Image extends Shape implements IImage, IShapeAction {
     await HyperlinkProcessor.copyMultipleHyperlinks(
       this.targetElement,
       this.sourceArchive,
-      this.sourceSlideNumber,
+      PptPaths.relsOf(this.sourceSlideFile),
       this.targetArchive,
       this.targetSlideRelFile,
       this.sourceElement,
@@ -145,7 +169,7 @@ export class Image extends Shape implements IImage, IShapeAction {
     await HyperlinkProcessor.copyMultipleHyperlinks(
       this.targetElement,
       this.sourceArchive,
-      this.sourceSlideNumber,
+      PptPaths.relsOf(this.sourceSlideFile),
       this.targetArchive,
       this.targetSlideRelFile,
       this.sourceElement,
@@ -160,7 +184,7 @@ export class Image extends Shape implements IImage, IShapeAction {
     await HyperlinkProcessor.copyMultipleHyperlinks(
       this.targetElement,
       this.sourceArchive,
-      this.sourceSlideNumber,
+      PptPaths.relsOf(this.sourceSlideFile),
       this.targetArchive,
       this.targetSlideRelFile,
       this.sourceElement,
@@ -228,7 +252,7 @@ export class Image extends Shape implements IImage, IShapeAction {
     targetSlideNumber: number,
     sourceMode: ImportedElement['sourceMode'],
   ) {
-    const relsPath = PptPaths.slideRels(this.sourceSlideNumber);
+    const relsPath = PptPaths.relsOf(this.sourceSlideFile);
 
     const target = await XmlRelationshipHelper.resolveElementTarget(
       this.sourceArchive,
@@ -242,6 +266,7 @@ export class Image extends Shape implements IImage, IShapeAction {
         target,
         sourceArchive: this.sourceArchive,
         sourceSlideNumber: this.sourceSlideNumber,
+        sourcePath: this.sourceSlideFile,
         type: ElementType.Image,
         sourceMode,
       },
@@ -344,6 +369,15 @@ export class Image extends Shape implements IImage, IShapeAction {
   }
 
   async appendTypes(): Promise<void> {
+    // .wav, .mov, …: only the source knows the type
+    if (!(this.extension.toLowerCase() in ContentTypeMap)) {
+      await XmlRelationshipHelper.copyContentType(
+        this.sourceArchive,
+        PptPaths.media(this.sourceFile),
+        this.targetArchive,
+        PptPaths.media(this.targetFile),
+      );
+    }
     await this.appendImageExtensionToContentType(this.extension);
   }
 
@@ -388,11 +422,6 @@ export class Image extends Shape implements IImage, IShapeAction {
   }
 
   /**
-   * All images of a slide that are part of the presentation. A linked
-   * picture (TargetMode="External") has no media file to copy; its
-   * relationship is copied with the slide as it is.
-   */
-  /**
    * Copies the images a shape of another class refers to: media files,
    * content types and relations on the target slide, and points the shape's
    * `r:embed` attributes at the new relations.
@@ -402,35 +431,42 @@ export class Image extends Shape implements IImage, IShapeAction {
    * pictures. None of these are `p:pic` elements, so the element is imported
    * by another shape class and its images would be missing on the target
    * slide.
+   *
+   * With `skipFirst`, the references an Image shape handles itself (the
+   * first of each tag) are left alone.
    */
   static async copyRelationshipsOf(
     shape: Shape,
     targetTemplate: RootPresTemplate,
     targetSlideNumber: number,
+    skipFirst = false,
   ): Promise<void> {
     if (!shape.targetElement) return;
 
-    const blips = [
-      ...Array.from(shape.targetElement.getElementsByTagName('a:blip')),
-      // An svg blip is nested inside the a:blip holding its png fallback and
-      // requires a relation of its own.
-      ...Array.from(shape.targetElement.getElementsByTagName('asvg:svgBlip')),
-    ].filter((blip) => blip.getAttribute('r:embed'));
+    const find = ({ tag, attribute }: typeof ORIGINAL_REFERENCE, from = 0) =>
+      Array.from(shape.targetElement.getElementsByTagName(tag))
+        .slice(from)
+        .filter((element) => element.getAttribute(attribute))
+        .map((element) => ({ element, attribute }));
+    const references = [
+      ...MEDIA_REFERENCES.flatMap((ref) => find(ref, skipFirst ? 1 : 0)),
+      ...find(ORIGINAL_REFERENCE),
+    ];
 
-    if (!blips.length) return;
+    if (!references.length) return;
 
     const sourceImages = await Image.getAllOnSlide(
       shape.sourceArchive,
-      PptPaths.slideRels(shape.sourceSlideNumber),
+      PptPaths.relsOf(shape.sourceSlideFile),
     );
 
-    for (const blip of blips) {
-      const sourceRid = blip.getAttribute('r:embed');
+    for (const { element, attribute } of references) {
+      const sourceRid = element.getAttribute(attribute);
       const target = sourceImages.find((image) => image.rId === sourceRid);
 
       if (!target) {
         log.warn(
-          `Can't find image relation ${sourceRid} of ${shape.name} on slide ${shape.sourceSlideNumber}`,
+          `Can't find image relation ${sourceRid} of ${shape.name} in ${shape.sourceSlideFile}`,
         );
         continue;
       }
@@ -441,30 +477,40 @@ export class Image extends Shape implements IImage, IShapeAction {
           target,
           sourceArchive: shape.sourceArchive,
           sourceSlideNumber: shape.sourceSlideNumber,
+          sourcePath: shape.sourceSlideFile,
           type: ElementType.Image,
         },
         shape.targetType,
       );
+      image.relType = target.type;
 
       // Copies the media file, registers its content type and appends a
       // relation to the target slide rels.
       await image.prepare(targetTemplate, targetSlideNumber);
 
-      blip.setAttribute('r:embed', image.createdRid);
+      element.setAttribute(attribute, image.createdRid);
     }
   }
 
+  /**
+   * All images, sounds and videos of a slide that are part of the
+   * presentation. A linked picture (TargetMode="External") has no media file
+   * to copy; its relationship is copied with the slide as it is.
+   */
   static async getAllOnSlide(
     archive: IArchive,
     relsPath: string,
   ): Promise<Target[]> {
-    const images = await XmlRelationshipHelper.getTargetsByRelationshipType(
-      archive,
-      relsPath,
-      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
-    );
-    return images.filter(
-      (image) => image.element.getAttribute('TargetMode') !== 'External',
-    );
+    return (
+      await Promise.all(
+        MEDIA_RELATIONSHIPS.map((type) =>
+          XmlRelationshipHelper.getTargetsByRelationshipType(
+            archive,
+            relsPath,
+            type,
+          ),
+        ),
+      )
+    ).flat();
   }
 }

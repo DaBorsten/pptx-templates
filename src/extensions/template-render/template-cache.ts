@@ -138,7 +138,7 @@ export const cachedTemplate = async (
   const cached =
     file === undefined ? templates.get(content.buffer) : files.get(file);
   if (cached && cached.bytes.equals(content)) {
-    assertZipLimits(cached.zip, limits);
+    await assertZipLimits(cached.zip, limits);
     // Rendered parts are parsed as well: a server that renders for weeks
     // must not fill the cache with them.
     if (cached.parseCache.keptChars > 2 * cached.xmlSize) {
@@ -150,7 +150,7 @@ export const cachedTemplate = async (
   // a file's bytes are ours already
   const bytes = file === undefined ? Buffer.from(content) : content;
   const zip = await loadZip(bytes, limits);
-  const xmlSize = xmlSizeOf(zip);
+  const xmlSize = await xmlSizeOf(zip);
   if (xmlSize <= MAX_KEPT_XML) keepReads(zip);
   // XmlParseCache returns fresh documents. Limits, trust checks, expression
   // budgets, slide selection and all data-dependent work run on every call.

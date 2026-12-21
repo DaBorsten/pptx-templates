@@ -15,6 +15,7 @@ import {
   SPPR_CHILD_ORDER,
 } from '../shape-geometry';
 import { inheritedPlaceholders, SlideStyles } from '../text-flow/styles';
+import { expandedSize } from './expression';
 import { FILL_FIXED_OPTIONS, TemplateImage } from './types';
 
 /**
@@ -35,6 +36,9 @@ const MIME_EXTENSIONS: Record<string, string> = {
 const SUPPORTED = ['png', 'jpg', 'jpeg', 'gif'];
 /** A string ending like this is a file path: base64 has no dot. */
 const FILE_PATH = /\.(png|jpe?g|gif)$/i;
+
+/** Characters of an option given as a list. */
+const MAX_OPTION_LENGTH = 1_000_000;
 
 const EMU_PER_CM = 360000;
 /** Largest width or height the schema allows (ST_PositiveCoordinate). */
@@ -126,6 +130,12 @@ export const loadImage = (value: unknown, imageRoot?: string): LoadedImage => {
     );
   }
   const { data } = spec;
+  // Lists become text below, in error messages as well
+  for (const [key, option] of Object.entries({ ...spec, ...spec.border })) {
+    if (key !== 'data' && expandedSize(option) > MAX_OPTION_LENGTH) {
+      throw new Error(`IMAGE: "${key}" is too long`);
+    }
+  }
   let extension = spec.extension?.replace(/^\./, '').toLowerCase();
 
   let content: Buffer;
@@ -492,7 +502,7 @@ const takesPicture = (shape: XmlElement): boolean => {
  * How the groups around `shape` stretch it: ext / chExt of each group,
  * multiplied. 1 × 1 outside a group.
  */
-const groupScale = (shape: XmlElement): { sx: number; sy: number } => {
+export const groupScale = (shape: XmlElement): { sx: number; sy: number } => {
   let sx = 1;
   let sy = 1;
   for (

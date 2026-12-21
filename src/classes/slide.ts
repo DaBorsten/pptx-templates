@@ -16,6 +16,7 @@ import { XmlRelationshipHelper } from '../helper/xml-relationship-helper';
 import { IMaster } from '../interfaces/imaster';
 import HasShapes from './has-shapes';
 import { Master } from './master';
+import { SlideCommentsCopier } from './slide-comments-copier';
 import ModifyPresentationHelper from '../helper/modify-presentation-helper';
 import XmlPlaceholderHelper from '../helper/xml-placeholder-helper';
 import { LayoutIndex } from '../helper/layout-index';
@@ -23,6 +24,7 @@ import { SlideLayoutNotFoundError } from '../errors';
 
 export class Slide extends HasShapes implements ISlide {
   targetType: ShapeTargetType = 'slide';
+  private comments = new SlideCommentsCopier(this);
 
   constructor(params: {
     presentation: IPresentationProps;
@@ -61,6 +63,7 @@ export class Slide extends HasShapes implements ISlide {
     await this.copyRelatedContent();
     await this.addToPresentation();
     await this.notes.copySlideNotes();
+    await this.comments.copySlideComments();
 
     const placeholderTypes = await this.parsePlaceholders();
 
@@ -76,6 +79,7 @@ export class Slide extends HasShapes implements ISlide {
     await this.checkIntegrity();
 
     await this.cleanSlide(this.targetPath, placeholderTypes);
+    await this.removeUncopiedRelations();
 
     await this.flushTargetXml();
 

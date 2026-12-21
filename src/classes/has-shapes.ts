@@ -479,6 +479,21 @@ export default class HasShapes {
       info,
       assert,
       this.targetTemplate.mediaFiles.map((file) => PptPaths.loadedMedia(file)),
+      this.relsPath,
+    );
+  }
+
+  /**
+   * Removes the relationships to parts that were left behind in the source
+   * and that no element refers to any more.
+   * @internal
+   */
+  async removeUncopiedRelations(): Promise<void> {
+    await XmlRelationshipHelper.removeUncopied(
+      this.sourceArchive,
+      this.relsPath,
+      this.targetArchive,
+      this.targetPath,
     );
   }
 

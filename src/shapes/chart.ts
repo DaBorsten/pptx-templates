@@ -42,6 +42,8 @@ export class Chart extends Shape implements IChart, IShapeAction {
   callbacks: ChartModificationCallback[];
   // Will be false if the chart has no workbook (e.g. driven by external data)
   hasWorkbook: boolean;
+  /** Path of the workbook in the source archive. */
+  private sourceWorkbook: string;
 
   constructor(shape: ImportedElement, targetType: ShapeTargetType) {
     super(shape, targetType);
@@ -136,16 +138,17 @@ export class Chart extends Shape implements IChart, IShapeAction {
   }
 
   async modifyChartData(): Promise<void> {
-    if (!this.hasWorkbook) {
-      return;
-    }
-
     const chartXml = await XmlHelper.getXmlFromArchive(
       this.targetArchive,
       PptPaths.chartPart(this.subtype, this.targetNumber),
     );
 
-    const workbook = await this.readWorkbook();
+    // Without a workbook (external data, or a binary one nothing here can
+    // read), position, axis titles and the like can still be modified.
+    const workbook =
+      this.hasWorkbook && /^\.xls[xm]$/i.test(this.wbExtension)
+        ? await this.readWorkbook()
+        : undefined;
 
     this.applyChartCallbacks(
       this.callbacks as ChartModificationCallback[],
@@ -159,7 +162,9 @@ export class Chart extends Shape implements IChart, IShapeAction {
       PptPaths.chartPart(this.subtype, this.targetNumber),
       chartXml,
     );
-    await this.writeWorkbook(workbook);
+    if (workbook) {
+      await this.writeWorkbook(workbook);
+    }
   }
 
   async readWorkbook(): Promise<Workbook> {
@@ -193,6 +198,31 @@ export class Chart extends Shape implements IChart, IShapeAction {
     };
   }
 
+  /**
+   * The optional list of all formula cells. Excel repairs a workbook that
+   * lists a cell without formula, and writes a missing list anew.
+   */
+  private async removeCalcChain(archive: IArchive): Promise<void> {
+    const file = 'xl/calcChain.xml';
+    if (!archive.fileExists(file)) return;
+
+    await archive.remove(file);
+    await XmlHelper.removeIf({
+      archive,
+      file: PptPaths.contentTypes,
+      tag: 'Override',
+      clause: (_xml, item) =>
+        item.getAttribute('PartName') === PptPaths.partName(file),
+    });
+    await XmlHelper.removeIf({
+      archive,
+      file: PptPaths.relsOf('xl/workbook.xml'),
+      tag: 'Relationship',
+      clause: (_xml, item) =>
+        item.getAttribute('Type').endsWith('/calcChain'),
+    });
+  }
+
   async writeWorkbook(workbook: Workbook): Promise<void> {
     XmlHelper.writeXmlToArchive(
       workbook.archive,
@@ -214,6 +244,8 @@ export class Chart extends Shape implements IChart, IShapeAction {
       workbook.sharedStrings,
     );
 
+    await this.removeCalcChain(workbook.archive);
+
     const worksheet = await workbook.archive.getContent({});
     await this.targetArchive.write(
       PptPaths.embedding(
@@ -226,24 +258,34 @@ export class Chart extends Shape implements IChart, IShapeAction {
   async copyFiles(): Promise<void> {
     await this.copyChartFiles();
 
-    this.worksheetFilePrefix = await this.getWorksheetFilePrefix(
+    const [worksheet] = await XmlRelationshipHelper.getRelationshipItems(
+      this.sourceArchive,
       this.wbRelsPath,
+      (element, targets) => {
+        if (this.isWorkbookRelation(element)) {
+          targets.push(XmlRelationshipHelper.parseRelationTarget(element));
+        }
+      },
     );
 
-    if (this.hasWorkbook) {
-      const worksheets =
-        await XmlRelationshipHelper.getRelationshipTargetsByPrefix(
-          this.sourceArchive,
-          this.wbRelsPath,
-          `${this.wbEmbeddingsPath}${this.worksheetFilePrefix}`,
-        );
-
-      const worksheet = worksheets[0];
-
+    if (worksheet) {
+      this.worksheetFilePrefix = worksheet.filenameBase;
+      this.wbExtension = `.${worksheet.filenameExt}`;
       this.sourceWorksheet = worksheet.number === 0 ? '' : worksheet.number;
       this.targetWorksheet = '-created-' + this.targetNumber;
+      this.sourceWorkbook = PptPaths.resolveTarget(
+        PptPaths.chartsDir + '/',
+        worksheet.file,
+      );
+      this.hasWorkbook = this.sourceArchive.fileExists(this.sourceWorkbook);
+    } else {
+      this.hasWorkbook = false;
+    }
 
+    if (this.hasWorkbook) {
       await this.copyWorksheetFile();
+    } else if (worksheet) {
+      log.warn(`${this.wbRelsPath}: ${this.sourceWorkbook} is missing`);
     } else {
       log.info('Chart has no worksheet: ' + this.wbRelsPath);
     }
@@ -251,20 +293,16 @@ export class Chart extends Shape implements IChart, IShapeAction {
     await this.editTargetWorksheetRel();
   }
 
-  async getWorksheetFilePrefix(targetRelFile: string): Promise<string> {
-    const relationTargets =
-      await XmlRelationshipHelper.getRelationshipTargetsByPrefix(
-        this.sourceArchive,
-        targetRelFile,
-        this.wbEmbeddingsPath,
-      );
-
-    if (!relationTargets[0]) {
-      this.hasWorkbook = false;
-      return '';
-    }
-
-    return relationTargets[0].filenameBase;
+  /**
+   * An embedded workbook is a `package` (.xlsx, .xlsm, .xlsb) or, written by
+   * older versions, an `oleObject` (.bin). A linked one is external.
+   */
+  private isWorkbookRelation(element: XmlElement): boolean {
+    return (
+      element.getAttribute('TargetMode') !== 'External' &&
+      element.getAttribute('Target').startsWith(this.wbEmbeddingsPath) &&
+      /\/(package|oleObject)$/.test(element.getAttribute('Type'))
+    );
   }
 
   /**
@@ -278,7 +316,7 @@ export class Chart extends Shape implements IChart, IShapeAction {
    * known here.
    */
   async appendTypes(): Promise<void> {
-    if (this.hasWorkbook) {
+    if (this.hasWorkbook && this.wbExtension === '.xlsx') {
       await this.appendChartExtensionToContentType();
     }
 
@@ -531,15 +569,15 @@ export class Chart extends Shape implements IChart, IShapeAction {
       .filter((element) => element && element.getAttribute)
       .forEach((element) => {
         const type = element.getAttribute('Type');
+        if (this.isWorkbookRelation(element)) {
+          this.updateTargetWorksheetRelation(
+            targetRelFile,
+            element,
+            'Target',
+            `${this.wbEmbeddingsPath}${this.worksheetFilePrefix}${this.targetWorksheet}${this.wbExtension}`,
+          );
+        }
         switch (type) {
-          case 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/package':
-            this.updateTargetWorksheetRelation(
-              targetRelFile,
-              element,
-              'Target',
-              `${this.wbEmbeddingsPath}${this.worksheetFilePrefix}${this.targetWorksheet}${this.wbExtension}`,
-            );
-            break;
           case this.relTypeChartColorStyle:
             this.updateTargetWorksheetRelation(
               targetRelFile,
@@ -620,21 +658,24 @@ export class Chart extends Shape implements IChart, IShapeAction {
   }
 
   async copyWorksheetFile(): Promise<void> {
-    const sourceFile = PptPaths.embedding(
-      `${this.worksheetFilePrefix}${this.sourceWorksheet}${this.wbExtension}`,
-    );
     const targetFile = PptPaths.embedding(
       `${this.worksheetFilePrefix}${this.targetWorksheet}${this.wbExtension}`,
     );
 
     await FileHelper.zipCopy(
       this.sourceArchive,
-      sourceFile,
+      this.sourceWorkbook,
       this.targetArchive,
       targetFile,
-    ).catch((e) => {
-      log.warn(e);
-    });
+    );
+    if (this.wbExtension !== '.xlsx') {
+      await XmlRelationshipHelper.copyContentType(
+        this.sourceArchive,
+        this.sourceWorkbook,
+        this.targetArchive,
+        targetFile,
+      );
+    }
   }
 
   appendChartExtensionToContentType(): Promise<XmlElement | boolean> {

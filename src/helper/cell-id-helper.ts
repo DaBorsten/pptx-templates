@@ -52,10 +52,12 @@ export default class CellIdHelper {
   }
 
   static setRange(range: string, colId: number, length?: number): string {
-    const info = range.split('!');
-    const spans = info[1].split(':');
+    // a quoted sheet name may contain an exclamation mark itself
+    const separator = range.lastIndexOf('!');
+    const sheet = range.slice(0, separator);
+    const spans = range.slice(separator + 1).split(':');
     const start = spans[0].split('$');
-    const startRow = Number(spans[0].split('$')[2]);
+    const startRow = Number(start[2]);
 
     const colLetter = CellIdHelper.increment(colId);
 
@@ -65,7 +67,7 @@ export default class CellIdHelper {
       endCell = `:$${colLetter}$${endRow}`;
     }
 
-    const newRange = `${info[0]}!$${colLetter}$${start[2]}${endCell}`;
+    const newRange = `${sheet}!$${colLetter}$${start[2]}${endCell}`;
     return newRange;
   }
 
