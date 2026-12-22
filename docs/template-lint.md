@@ -44,6 +44,10 @@ deck.pptx
                            ~~~~~~
 ```
 
+A file can be a pattern: `*` matches any part of a name, `**` any number of
+folders. This also works in cmd and PowerShell, which do not expand patterns
+themselves. `usage` and `init` take patterns as well.
+
 In a terminal, errors and the underline are red, warnings yellow, and the
 rule name and `tag:`/`hint:` labels dimmed. Colors are off when the output is
 piped, when `NO_COLOR` is set, or with `--no-color`; `--color` or
@@ -129,12 +133,12 @@ npx pptx-templates lint --config other.json
 
 | Rule | Severity | Finds |
 |---|---|---|
-| `syntax` | error | Tags that cannot be parsed. The hint names the usual cause: quotes or characters replaced by AutoCorrect (`(c)` → `©`, `...` → `…`, `->` → `→`), `=` instead of `==`, `AND` instead of `&&`, a misspelled command (`{{END IF}}`, `{{FOR x items}}`). Also blocked keys like `constructor` or `__proto__`, which `renderTemplate` would only reject while rendering |
+| `syntax` | error | Tags that cannot be parsed. The hint names the usual cause: quotes or characters replaced by AutoCorrect (`(c)` → `©`, `...` → `…`, `->` → `→`), `=` instead of `==`, `AND` instead of `&&`, a misspelled command (`{{END IF}}`, `{{FOR x items}}`). Also blocked keys like `constructor` or `__proto__`, which `renderTemplate` would only reject while rendering, and a second argument of `flow()` that is no number of entries |
 | `unterminated-tag` | error | `{{` without `}}` or the other way round. Often a tag split by a line break (Shift+Enter) or by Enter. Such text stays in the output as it is |
 | `unclosed-block` | error | `IF`/`FOR` without `END-IF`/`END-FOR` in the same shape or table |
 | `unmatched-tag` | error | `END-IF`, `END-FOR`, `ELSE`, `ELSE-IF` without an opening tag, or an `ELSE` after `ELSE` |
 | `unknown-alias` | error | `{{*name}}` without `{{ALIAS name …}}` on the slide |
-| `unsupported-location` | error | `IMAGE` in a table cell, `IMAGE` in a placeholder that inherits its position from the layout, `ELSE` that spans table rows |
+| `unsupported-location` | error | `IMAGE` in a table cell, `IMAGE` in a placeholder that inherits its position from the layout, `ELSE` that spans table rows, [`flow()`](./text-flow.md) in a table, within a paragraph or over several lists in one text box |
 | `unsupported-location` | warning | Tags in slide layouts, masters, speaker notes, charts and SmartArt. `renderTemplate` does not render them, so they stay as they are. `{{HIDE-SLIDE …}}` belongs into the speaker notes (checked there like any expression) and is reported everywhere else |
 | `unknown-variable` | warning | A name that is not in `data`/`schema`/`additionalJsContext` and not defined by `FOR`, `EXEC` or an arrow function |
 | `unknown-property` | warning | A property path that does not exist, including methods: `user.name.lenght` on a string |
@@ -311,7 +315,7 @@ created  data/example.json  2 top-level field(s) from 2 file(s)
 ```
 
 If the file exists, `init` completes it instead of replacing it: values you
-filled in stay, only fields that are missing are added, and list entries
+filled in stay (numbers with all their digits), only fields that are missing are added, and list entries
 that are objects each get the missing fields. An empty list stays empty.
 Run it again after you add tags:
 

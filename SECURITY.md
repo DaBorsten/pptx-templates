@@ -2,13 +2,13 @@
 
 ## Supported versions
 
-`pptx-templates` is pre-1.0. Only the latest published `0.1.x` release
-receives security fixes; older versions are not patched. Please upgrade to the
+`pptx-templates` is pre-1.0. Only the latest published release receives
+security fixes; older versions are not patched. Please upgrade to the
 current release before reporting.
 
 | Version        | Supported |
 | -------------- | --------- |
-| latest `0.1.x` | yes       |
+| latest release | yes       |
 | older          | no        |
 
 ## Reporting a vulnerability

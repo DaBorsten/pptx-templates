@@ -19,6 +19,7 @@ import {
   TemplateExpressionError,
 } from '../template-logic/expression';
 import { FILL_FIXED_OPTIONS } from '../template-logic/types';
+import { flowArguments } from '../text-flow';
 import { DataModel, Known, suggest } from './data-model';
 import {
   LintTemplateOptions,
@@ -52,6 +53,21 @@ const ALT_TEXT_COMMANDS = [
   'FOR',
   'END-FOR',
   'EXEC',
+];
+
+/** Commands that may share a paragraph with `{{FOR … IN flow(…)}}`. */
+const FLOW_LINE_COMMANDS = [
+  'IF',
+  'ELSE-IF',
+  'ELSE',
+  'END-IF',
+  'FOR',
+  'END-FOR',
+  'EXEC',
+  'ALIAS',
+  'HIDE-SLIDE',
+  'HTML',
+  'IMAGE',
 ];
 
 /** One stretch of runs: a tag must sit within it (renderer tokenizing). */
@@ -261,6 +277,8 @@ class TemplateLinter {
   /** Names from additionalJsContext: helpers, not data. */
   private readonly extraNames: Set<string>;
   private readonly data?: Record<string, unknown>;
+  /** `flow` is a name of the data or context, not the built-in helper. */
+  private readonly ownFlow: boolean;
   /** Where the current tag is, for data usage. */
   private location: DataUsageLocation;
 
@@ -275,6 +293,10 @@ class TemplateLinter {
     const helpers = { ...BUILTIN_HELPERS, ...options.additionalJsContext };
     this.extraNames = new Set(Object.keys(helpers));
     this.model = new DataModel(options.data, options.schema, helpers);
+    this.ownFlow =
+      Object.hasOwn(options.additionalJsContext ?? {}, 'flow') ||
+      new DataModel(options.data, options.schema).root('flow').kind !==
+        'missing';
   }
 
   private report(
@@ -399,6 +421,116 @@ class TemplateLinter {
     });
   }
 
+  /** Where flow() does not work: the rules of the renderer's setupFlow. */
+  private checkFlow(
+    { kind, segments }: Container,
+    aliases: Map<string, string>,
+    report: (issue: IssueInput) => void,
+  ): void {
+    const parsed = segments.map((segment) => ({
+      ...segment,
+      name: shapeName(shapeOf(segment.paragraph)),
+      tags: this.tagsIn(segment.text).map(({ raw, inner }) => {
+        try {
+          const { type, code } = this.parse(inner, aliases, raw);
+          return { raw, type, code, calls: flowArguments(inner) };
+        } catch {
+          return undefined; // reported at the tag
+        }
+      }),
+    }));
+    const issue = (
+      name: string | undefined,
+      raw: string,
+      message: string,
+      hint: string,
+      rule: IssueInput['rule'] = 'unsupported-location',
+    ) =>
+      report({
+        severity: 'error',
+        rule,
+        shape: name,
+        tag: raw,
+        range: { start: 0, end: raw.length },
+        message,
+        hint,
+      });
+
+    if (kind === 'table') {
+      if (this.ownFlow) return;
+      for (const { name, tags } of parsed) {
+        const tag = tags.find(
+          (t) =>
+            t &&
+            t.type !== 'ALIAS' &&
+            t.type !== 'HIDE-SLIDE' &&
+            flowArguments(t.code).length,
+        );
+        if (tag) {
+          issue(
+            name,
+            tag.raw,
+            'flow() works only in the loop of a text box, not in a table',
+            'Loop over the list itself, or use text boxes instead of the table.',
+          );
+        }
+      }
+      return;
+    }
+
+    let list: string | undefined;
+    for (const { name, paragraph, tags } of parsed) {
+      for (const tag of tags) {
+        for (const { key, limit } of tag?.calls ?? []) {
+          list ??= key;
+          if (key !== list) {
+            issue(
+              name,
+              tag.raw,
+              `flow() over different lists in one text box: ${list}, ${key}`,
+              'Give each list text boxes of its own.',
+            );
+          }
+          // Only what is wrong whatever the data: options, or a number
+          if (
+            limit?.startsWith('{') ||
+            (/^-?\d[\d.]*$/.test(limit ?? '') &&
+              !(Number.isInteger(Number(limit)) && Number(limit) >= 1))
+          ) {
+            issue(
+              name,
+              tag.raw,
+              'The second argument of flow() is the number of entries per text ' +
+                `box, a whole number of at least 1, not ${limit}`,
+              'For example flow(items, 1) or flow(items, 1, { measure: false }).',
+              'syntax',
+            );
+          }
+        }
+      }
+      const tag = tags.find((t) => t?.calls.length);
+      if (!tag) continue;
+      const line = parsed.filter((s) => s.paragraph === paragraph);
+      const inline = line.some(
+        (s) =>
+          s.tags.some((t) => t && !FLOW_LINE_COMMANDS.includes(t.type)) ||
+          s.text
+            .replace(this.syntax.pattern, (raw, inner) =>
+              isTableMarker(inner) ? raw : '',
+            )
+            .trim() !== '',
+      );
+      if (inline) {
+        issue(
+          name,
+          tag.raw,
+          'flow() works only in a FOR loop around whole paragraphs',
+          'Put {{FOR … IN flow(…)}} and {{END-FOR}} into paragraphs of their own.',
+        );
+      }
+    }
+  }
+
   /** Alt text that is a template: on a picture or shape. */
   private checkAltText(
     segment: Segment,
@@ -444,6 +576,7 @@ class TemplateLinter {
     });
 
     containers.forEach((container) => {
+      if (container.kind !== 'alt') this.checkFlow(container, aliases, report);
       const stack: OpenBlock[] = [];
       const where = container.kind === 'table' ? 'table' : 'shape';
 

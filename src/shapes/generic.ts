@@ -8,6 +8,7 @@ import { RootPresTemplate } from '../interfaces/root-pres-template';
 import { Shape } from '../classes/shape';
 import { XmlElement } from '../types/xml-types';
 import { XmlHelper } from '../helper/xml-helper';
+import { PptPaths } from '../helper/ppt-paths';
 import { HyperlinkProcessor } from '../helper/hyperlink-processor';
 import { Image } from './image';
 
@@ -85,7 +86,7 @@ export class GenericShape extends Shape implements IShapeAction {
     await HyperlinkProcessor.copyMultipleHyperlinks(
       this.targetElement,
       this.sourceArchive,
-      this.sourceSlideNumber,
+      PptPaths.relsOf(this.sourceSlideFile),
       this.targetArchive,
       this.targetSlideRelFile,
       // The unmutated source element separates imported hyperlink ids (to

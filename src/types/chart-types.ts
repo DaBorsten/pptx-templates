@@ -64,9 +64,10 @@ export type ChartData = {
 };
 /**
  * Cell matrix read from an embedded chart workbook by
- * `read.readWorkbookData`: one array per row.
+ * `read.readWorkbookData`: one array per row,
+ * `null` for an empty cell.
  */
-export type WorkbookData = (string | number)[][];
+export type WorkbookData = (string | number | null)[][];
 /**
  * Accumulator filled by `read.readChartInfo`.
  */

@@ -183,7 +183,7 @@ test('flow() fills grouped text boxes as one card per entry', async () => {
   expect(slides[2].text.match(/Content:/g)).toHaveLength(1);
 });
 
-// Like a single box: the entries after it are not placed either
+// Like a single box: only that entry is left out
 test('an entry that is too large for a box of the card fits no card', async () => {
   const template = await writeCardTemplate(
     'text-flow-cards-template-overflow.pptx',
@@ -191,7 +191,7 @@ test('an entry that is too large for a box of the card fits no card', async () =
   const projects = [project(1), project(2, lorem.repeat(12)), project(3)];
   await expect(
     renderDeck(template, { projects }, { fonts, flowOverflow: 'error' }),
-  ).rejects.toThrow(/2 of 3 entries fit into none/);
+  ).rejects.toThrow(/1 of 3 entries fit into none/);
 });
 
 test('{ measure: false } counts the entries only: a long text overflows its box', async () => {

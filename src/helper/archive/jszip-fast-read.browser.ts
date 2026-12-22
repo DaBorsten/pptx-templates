@@ -122,6 +122,35 @@ const readBounded = (
       .resume();
   });
 
+/** As in Node, but inflated by JSZip, which stops at the first data. */
+export const readPrefix = (
+  file: JSZip.JSZipObject,
+): Promise<Uint8Array | undefined> =>
+  new Promise((resolve, reject) => {
+    const data = (file as unknown as { _data?: Loaded })._data;
+    const content = data?.compressedContent;
+    if (!(content instanceof Uint8Array)) {
+      resolve(undefined);
+      return;
+    }
+    if (data.compression?.magic !== '\x08\x00') {
+      resolve(content.subarray(0, 512));
+      return;
+    }
+    const stream = (
+      file as unknown as { internalStream(type: string): StreamHelper }
+    ).internalStream('uint8array');
+    stream
+      .on('data', (chunk: Uint8Array) => {
+        if (!chunk.length) return;
+        stream.pause();
+        resolve(chunk);
+      })
+      .on('error', reject)
+      .on('end', () => resolve(new Uint8Array(0)))
+      .resume();
+  });
+
 /**
  * Native raw deflate when available. Older browsers use bounded JSZip, and
  * so do streams the native decoder refuses: JSZip and Node's zlib ignore

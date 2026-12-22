@@ -6,6 +6,155 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+### Changed
+
+- Modifiers that write to a chart's workbook (`setChartData`, …) throw on a
+  chart without a readable one (linked data, `.xlsb`, `.bin`), or are logged
+  with `continueOnError`; they did nothing without a word. Other callbacks
+  now run on such charts, with `undefined` as workbook.
+- `addSlide()` leaves out modern (threaded) comments, tags and custom XML
+  data, whose parts were never copied.
+- **Breaking for TypeScript with `strictNullChecks`:** a cell of the exported
+  type `WorkbookData` is `string | number | null`. `read.readWorkbookData`
+  returns `null` for an empty cell; check for it before using a value.
+- A template tag or expression has at most 10,000 characters.
+- SVG pictures count towards `limits.xmlPartSize` and `limits.xmlTotalSize`.
+
+### Security
+
+- The XML limits and `untrustedTemplate` also cover XML parts with another
+  name. A layout or notes part called `layout2.dat` or `.png` skipped the size
+  limits and the checks for actions and DTDs; 128 KB of template could exhaust
+  the memory. Crafted compression that splits the byte order mark does not hide
+  such a part.
+- A zip's directory is checked before the zip is loaded: number of entries,
+  length of all names (16 MB), entries that share a header. 3 MB of zip could
+  exhaust the memory, whatever the `limits`.
+- `checkTemplate` and `untrustedTemplate` report Office add-ins (web
+  extensions, task panes) as the new kind `webExtensions`; keep them with
+  `allow: ['webExtensions']`.
+- `checkTemplate` and `untrustedTemplate` refuse an XML part that declares
+  another encoding than its bytes have. A UTF-7 declaration could hide a
+  linked file.
+- `renderDeck`: relationship parts with unclosed tags, many unused pictures
+  or many removed slide links no longer take quadratic time (1 MB took over a
+  minute).
+- Functions written in a template keep the evaluation budget when they are
+  called later (`toString`, callbacks kept by the data), and an object with
+  its own `then` function is refused. Both could block the process forever.
+- Lists that contain each other many times (`a = [a, a]`) are refused before
+  they are flattened or turned into text, and `includes`, `indexOf`, `split`,
+  `replace` and similar calls count by the size of what they search. A tag of
+  a few hundred characters could block the process or take gigabytes. So do
+  all built-in functions and operators that read a long list, text, buffer,
+  `Map` or `Set`
+  (`list.findIndex(''.endsWith, 'x')`, `text.trim()`, `+text`); they read it
+  for free.
+- `limits.evaluationOutput` counts what is written to the slides: stored
+  values inserted repeatedly, and the text and elements a loop repeats.
+- List methods in expressions work on lists only.
+- Thousands of nested `flow(flow(…` calls in 30 KB of template blocked the
+  process for seconds or ran it out of memory, also with `untrustedTemplate`.
+
+### Fixed
+
+- `ModifyPresentationHelper.removeSlides()` removed the wrong slides when
+  given several numbers; it and `sortSlides()` no longer change the array
+  passed in.
+- `cleanup: true` deleted pictures still used by root slides, SmartArt and
+  themes, and pictures whose relationship writes their name in another case.
+- `addSlide()` copies audio, video, their media parts, HD photos and classic
+  comments with their authors. These relationships dangled or pointed at a
+  root part of the same name. `assertRelatedContents` no longer mistakes such
+  a part for the copy.
+- `addSlide()` and `addElement()` of a group copy ink drawings; their
+  relationship dangled.
+- Imported layouts leave out relationships to custom XML that is not copied.
+- `addElement()` of a group brings all its pictures, videos, charts, diagrams
+  and links; `modifyElement()` of a group keeps all its charts.
+- `addElement()` of an OLE object with a preview picture throws the documented
+  error instead of writing a broken file; `modifyElement()` on such an object
+  no longer breaks its relationship.
+- Picture extensions in upper case (`.PNG`) no longer create a duplicate
+  content type, which broke the file.
+- Pictures in the theme of an imported master are copied.
+- Templates with absolute relationship targets (`/ppt/media/…`) are read
+  correctly.
+- `modifyMaster()`/`modifyLayout()` resolve SVG pictures and links through the
+  master or layout, not the slide with its number.
+- Charts keep a `.xlsm`, `.xlsb` or `.bin` workbook.
+- `p:sldIdLst` is inserted in schema order in a root without slides.
+- `renderDeck` keeps parts whose relationship writes their name in another
+  case, and pictures of parts in UTF-16.
+- A deck with more than 65,535 parts or 4 GB fails with a clear error instead
+  of producing a broken file.
+- `EXEC` in a table row with nothing but control tags runs instead of being
+  dropped with the row, and an `EXEC` before a `FOR` in the same row runs
+  before it. Rows that hold only `EXEC` or `ALIAS` are removed, as documented.
+- `errorHandler` and `failFast: false` also cover errors while converting
+  `{{HTML}}`, placing an `{{IMAGE}}` and turning a value into text. The
+  handler's return value is used for a failed `{{LINK}}`.
+- `{{IMAGE}}` in a table row that opens or closes a loop reports that it is
+  not supported there, instead of vanishing.
+- `user?.name.toUpperCase()` is `undefined` when `user` is missing, instead of
+  an error, and `ok?.5:1` is a condition.
+- `{{HTML …}}` at the start of a paragraph with text behind it no longer
+  leaves an empty paragraph.
+- `flow()`: entries that render nothing (an `{{IF}}` in the loop) take no
+  room; they made blank slides. A blank line around the loop counts once, not
+  per entry.
+- `flow()`: an entry too large for every box is left out alone. All entries
+  after it were lost as well. The warning names the entries, and `flowRest()`
+  lists them.
+- `flow()` measures boxes in a resized group at the size they are shown at.
+- `flow()` rejects vertical text, text columns and text that does not wrap
+  also when the layout sets them.
+- `{{HIDE-SLIDE}}` works in Strict OOXML decks; the slide stayed in the
+  output.
+- The linter reports `flow()` in tables, within a paragraph, over several
+  lists in one box and with an invalid number of entries, which `renderDeck`
+  rejects.
+- `lint`, `usage` and `init` expand patterns such as `decks/*.pptx`
+  themselves, for cmd and PowerShell. `lint` counts only the files it could
+  read.
+- `init` keeps the numbers of an existing data file digit by digit; long ids
+  were rounded.
+- `render`, `lint`, `usage` and `init` read JSON files that start with a byte
+  order mark.
+- `setChartData` and the other chart modifiers without categories empty the
+  chart; the numbers of the template stayed visible. Label texts taken from
+  cells are cut to the number of categories.
+- `setDataLabelAttributes` and `style.label` of a series keep the attributes
+  that are not given; labels disappeared when only their position or color
+  was set.
+- A chart value that was `null` in an earlier run can be filled again, and
+  `readWorkbookData` returns `null` for empty cells instead of 0 or an error.
+- A written chart workbook no longer keeps `calcChain.xml`, which could name
+  cells without a formula and made Excel offer a repair.
+- Chart workbooks: cells without a value or with a formula take the new
+  value, sheet names may contain `!`, and series with the same label get
+  unique column names (`Total`, `Total2`).
+- Data label suffixes are written in schema order, also with a number format,
+  and without control characters, which broke the chart part.
+- `setTable` fills cells with an empty `<a:p/>` and expands tables without
+  `a16` ids; both failed with a TypeError.
+- A cell `background` replaces the fill of the cell; it recolored a border if
+  the cell had no fill.
+- `htmlToMultiText` and `setMultiText` without text leave one empty paragraph
+  instead of an invalid text body. The content of `<style>`, `<script>`,
+  `<head>` and `<title>` is skipped.
+
+### Performance
+
+- `usage` and `templateDataUsage` handle schemas that refer to themselves
+  several times; these took seconds or ran out of memory.
+- `flow()` over a list computed in the tag (`flow(items.map(…))`) is measured
+  once per deck, not once per copy of the slide. 800 entries exceeded the
+  evaluation budget.
+- `setTable` and the chart modifiers take time proportional to the data: a
+  table of 800 rows takes 1 instead of 50 seconds, a chart with 800
+  categories 0.4 instead of 14.
+
 ## [0.6.1] - 2026-12-19
 
 ### Security

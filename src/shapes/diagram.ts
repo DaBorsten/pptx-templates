@@ -1,6 +1,4 @@
-import { posix } from 'path';
 import { FileHelper } from '../helper/file-helper';
-import { log } from '../helper/logger';
 import { PptPaths } from '../helper/ppt-paths';
 import { XmlHelper } from '../helper/xml-helper';
 import { XmlRelationshipHelper } from '../helper/xml-relationship-helper';
@@ -17,7 +15,6 @@ import { IShapeAction } from '../interfaces/ishape-action';
 import { RootPresTemplate } from '../interfaces/root-pres-template';
 import IArchive from '../interfaces/iarchive';
 import { TargetByRelIdMap } from '../constants/constants';
-import { ContentTypeExtension } from '../enums/content-type-map';
 
 const PARTS = ['data', 'colors', 'drawing', 'layout', 'quickStyle'] as const;
 type DiagramPart = (typeof PARTS)[number];
@@ -159,15 +156,15 @@ export class Diagram extends Shape implements IShapeAction {
   }
 
   async updateRelIds() {
-    await this.updateElementsRelId((targetElement: XmlElement) => {
-      targetElement.setAttribute('r:dm', this.createdRids[this.relTypeData]);
-      targetElement.setAttribute('r:lo', this.createdRids[this.relTypeLayout]);
-      targetElement.setAttribute(
-        'r:qs',
-        this.createdRids[this.relTypeQuickStyle],
-      );
-      targetElement.setAttribute('r:cs', this.createdRids[this.relTypeColors]);
-    });
+    await this.updateElementsRelId((element) => this.setRelIds(element));
+  }
+
+  /** Points a `dgm:relIds` element at the copied parts. */
+  setRelIds(element: XmlElement): void {
+    element.setAttribute('r:dm', this.createdRids[this.relTypeData]);
+    element.setAttribute('r:lo', this.createdRids[this.relTypeLayout]);
+    element.setAttribute('r:qs', this.createdRids[this.relTypeQuickStyle]);
+    element.setAttribute('r:cs', this.createdRids[this.relTypeColors]);
   }
 
   /**
@@ -200,7 +197,10 @@ export class Diagram extends Shape implements IShapeAction {
       );
       const target = rel?.getAttribute('Target');
       if (!target || rel.getAttribute('TargetMode') === 'External') return;
-      const file = posix.join(posix.dirname(this.sourceSlideFile), target);
+      const file = PptPaths.resolveTarget(
+        this.sourceSlideFile.replace(/[^/]*$/, ''),
+        target,
+      );
       return this.sourceArchive.fileExists(file) ? file : undefined;
     };
     const slide = await XmlHelper.getXmlFromArchive(
@@ -245,63 +245,15 @@ export class Diagram extends Shape implements IShapeAction {
         this.targetArchive,
         target,
       );
-      await this.copyPartRels(sources[part], target);
+      // pictures in a picture SmartArt
+      await XmlRelationshipHelper.copyPartRels(
+        this.sourceArchive,
+        sources[part],
+        this.targetArchive,
+        target,
+        `diagram-${this.targetNumber}`,
+      );
     }
-  }
-
-  /**
-   * Copies the `_rels` of a part (pictures in a picture SmartArt), and the
-   * pictures under a new name, as for chart user shapes. The target copy is
-   * edited: the source DOM is cached and shared by later clones.
-   */
-  private async copyPartRels(source: string, target: string): Promise<void> {
-    const sourceRels = PptPaths.relsOf(source);
-    if (!this.sourceArchive.fileExists(sourceRels)) return;
-    const targetRels = PptPaths.relsOf(target);
-    await FileHelper.zipCopy(
-      this.sourceArchive,
-      sourceRels,
-      this.targetArchive,
-      targetRels,
-    );
-    const relsXml = await XmlHelper.getXmlFromArchive(
-      this.targetArchive,
-      targetRels,
-    );
-    for (const rel of Array.from(
-      relsXml.getElementsByTagName('Relationship'),
-    )) {
-      const type = rel.getAttribute('Type');
-      const relTarget = rel.getAttribute('Target');
-      if (rel.getAttribute('TargetMode') !== 'External') {
-        if (type?.endsWith('/image') && relTarget.startsWith('../media/')) {
-          const file = relTarget.slice('../media/'.length);
-          const extension = posix
-            .extname(file)
-            .slice(1) as ContentTypeExtension;
-          const name = `${file}-diagram-${this.targetNumber}.${extension}`;
-          await this.appendImageExtensionToContentType(extension);
-          await FileHelper.zipCopy(
-            this.sourceArchive,
-            PptPaths.media(file),
-            this.targetArchive,
-            PptPaths.media(name),
-          );
-          rel.setAttribute('Target', `../media/${name}`);
-        } else {
-          log.warn(
-            `Diagram part ${source} relates to ${relTarget} (${type}); ` +
-              'copied unchanged, it may not resolve in the output.',
-          );
-        }
-      }
-      this.targetArchive.contentTracker?.trackRelation(targetRels, {
-        Id: rel.getAttribute('Id'),
-        Target: rel.getAttribute('Target'),
-        Type: type,
-      });
-    }
-    XmlHelper.writeXmlToArchive(this.targetArchive, targetRels, relsXml);
   }
 
   async appendTypes(): Promise<void> {

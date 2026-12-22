@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { CONFIG_FILE, readConfig, resolveConfig } from './config';
+import { CONFIG_FILE, expandFiles, readConfig, resolveConfig } from './config';
+import { readJsonFile } from './json-file';
 import { lintTemplate } from './lint';
 import { LintTemplateOptions, TemplateLintIssue } from './types';
 import { FileWatcher, fileTargets, WatchTarget, watchTargets } from './watch';
@@ -35,7 +36,8 @@ const DEFAULT_WATCH_TIMING: WatchTiming = {
 export const LINT_USAGE = `Usage: pptx-templates lint <file.pptx>... [options]
        pptx-templates lint [--config <file.json>] [options]
 
-Checks the {{…}} tags of PowerPoint templates before rendering.
+Checks the {{…}} tags of PowerPoint templates before rendering. A file can
+be a pattern: decks/*.pptx, or decks/**/*.pptx with all folders below.
 
 Options:
   --data <file.json>        Example data: report names and properties that
@@ -60,11 +62,11 @@ Exit code: 0 no errors, 1 errors (or too many warnings), 2 invalid call.`;
 
 const readJson = (file: string, what: string): Record<string, unknown> => {
   try {
-    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const value = readJsonFile(file);
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error('expected a JSON object');
     }
-    return value;
+    return value as Record<string, unknown>;
   } catch (error) {
     // JSON.parse quotes the file content in its message
     throw new Error(
@@ -312,22 +314,19 @@ const loadPlan = (parsed: ParsedArgs): Plan => {
       ...parsed.options,
       ...load(parsed.dataFile, parsed.schemaFile),
     };
-    const watched = [
-      parsed.dataFile,
-      parsed.schemaFile,
-      ...parsed.files,
-    ].filter(Boolean);
+    const json = [parsed.dataFile, parsed.schemaFile].filter(Boolean);
+    const { files, targets } = expandFiles(parsed.files);
     return {
-      jobs: parsed.files.map((file) => ({
+      jobs: files.map((file) => ({
         file,
         options,
         ...(parsed.dataFile && { dataFile: parsed.dataFile }),
         ...(parsed.schemaFile && { schemaFile: parsed.schemaFile }),
       })),
       notes: [],
-      targets: fileTargets(watched),
-      watchedCount: watched.length,
-      key: '',
+      targets: [...fileTargets(json), ...targets],
+      watchedCount: json.length + files.length,
+      key: JSON.stringify([files, targets.map((t) => t.dir)]),
     };
   }
 
@@ -400,6 +399,7 @@ export const unreadableRun = (
 const lintFiles: RunFiles = async (jobs, parsed, color) => {
   let errors = 0;
   let warnings = 0;
+  let checked = 0;
   let stdout = '';
   let stderr = '';
   const report: Record<string, TemplateLintIssue[]> = {};
@@ -412,6 +412,7 @@ const lintFiles: RunFiles = async (jobs, parsed, color) => {
       stderr += unreadableRun(file, error).stderr;
       continue;
     }
+    checked++;
     report[file] = issues;
     errors += issues.filter((i) => i.severity === 'error').length;
     warnings += issues.filter((i) => i.severity === 'warning').length;
@@ -420,7 +421,7 @@ const lintFiles: RunFiles = async (jobs, parsed, color) => {
 
   if (parsed.json) {
     stdout += JSON.stringify(report, null, 2) + '\n';
-  } else {
+  } else if (checked) {
     const total = errors + warnings;
     const paint = (fn: (t: string) => string, text: string) =>
       color ? fn(text) : text;
@@ -429,7 +430,7 @@ const lintFiles: RunFiles = async (jobs, parsed, color) => {
           (t) => style.bold(errors ? style.red(t) : style.yellow(t)),
           `${total} problem(s): ${errors} error(s), ${warnings} warning(s)`,
         )}\n`
-      : `${paint((t) => style.bold(ansi(32, 39)(t)), `No problems found in ${jobs.length} file(s)`)}\n`;
+      : `${paint((t) => style.bold(ansi(32, 39)(t)), `No problems found in ${checked} file(s)`)}\n`;
   }
 
   const tooManyWarnings =
@@ -574,10 +575,10 @@ const watchAndRun = (
       parsed.configFile,
       parsed.dataFile,
       parsed.schemaFile,
-      ...parsed.files,
     ].filter(Boolean);
-    watchedCount = initial.length;
-    if (!watch(fileTargets(initial), 'initial')) return;
+    const { files, targets } = expandFiles(parsed.files);
+    watchedCount = initial.length + files.length;
+    if (!watch([...fileTargets(initial), ...targets], 'initial')) return;
 
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });

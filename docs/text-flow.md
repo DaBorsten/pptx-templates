@@ -112,6 +112,9 @@ longer than the line by characters, and a line height of 1.2 × the font size
 (× the line spacing). Text around the loop, such as a heading above it,
 counts as well. The copies are thrown away; `EXEC` assignments of these trial
 renders are undone, so a counter in the loop counts every entry once.
+An entry that renders nothing, because an `{{IF}}` in the loop leaves it out,
+takes no room. A box in a group that was resized is measured at the size it
+is shown at.
 Boxes that are the same apart from their position and name, such as three
 equal columns, share one measurement. Each box is measured by itself when
 the loop contains an `HTML` tag or an `errorHandler` is set, since those
@@ -220,8 +223,9 @@ cache the copies of the slide share one measurement instead of each
 measuring the whole list again. Use a `new FlowCache()` per template slide
 and set of data. `renderDeck` does this by itself.
 
-`flowRest(list)` returns the entries after the current slide, for example
-for a note at the bottom:
+`flowRest(list)` returns the entries that neither this slide nor one before
+it shows (one that is too large for every box is always among them), for
+example for a note at the bottom:
 
 ```text
 {{IF flowRest(items).length}}{{flowRest(items).length}} more on the next slide{{END-IF}}
@@ -229,8 +233,9 @@ for a note at the bottom:
 
 Rendered without `flowPage` (a single `addSlide`), the entries that need
 another slide are left out and a warning is logged. An entry too large for
-every box is left out as well, also by `renderDeck`. `flowOverflow: 'error'`
-turns these warnings into errors:
+every box is left out as well, also by `renderDeck`; the entries after it
+are placed as usual, and the warning names it. `flowOverflow: 'error'` turns
+these warnings into errors:
 
 ```ts
 import { modify } from 'pptx-templates';
@@ -290,7 +295,10 @@ as not shown. The second slide repeats as usual while projects are left.
   scale PowerPoint stored in the file; "Resize shape to fit text" is ignored,
   the box keeps its size.
 - Not supported: vertical text, text that does not wrap, columns inside one
-  text box, and `flow()` in tables.
+  text box (set on the box or inherited from the layout), and `flow()` in
+  tables.
+- The [linter](./template-lint.md) reports `flow()` in a table or within a
+  paragraph, several lists in one box and an invalid number of entries.
 - Use `slide.modify(modify.renderTemplate(…))`. With `modifyElement()`, the
   layout and master of the slide are not available, and inherited formatting
   falls back to defaults.

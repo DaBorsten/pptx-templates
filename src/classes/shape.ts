@@ -67,7 +67,8 @@ export class Shape {
 
     this.sourceArchive = shape.sourceArchive;
     this.sourceSlideNumber = shape.sourceSlideNumber;
-    this.sourceSlideFile = PptPaths.slide(this.sourceSlideNumber);
+    this.sourceSlideFile =
+      shape.sourcePath ?? PptPaths.slide(this.sourceSlideNumber);
     this.sourceElement = shape.sourceElement;
     this.hasCreationId = shape.hasCreationId;
 
@@ -266,7 +267,14 @@ export class Shape {
         try {
           callback(element, chart, workbook);
         } catch (e) {
-          this.handleCallbackError(e);
+          this.handleCallbackError(
+            workbook
+              ? e
+              : new Error(
+                  `The chart has no embedded workbook to modify: ${e?.message ?? e}`,
+                  { cause: e },
+                ),
+          );
         }
       }
     });

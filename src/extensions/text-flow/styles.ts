@@ -202,7 +202,11 @@ export class ShapeStyles {
       .find((x) => child(x, 'a:off') && child(x, 'a:ext'));
   }
 
-  /** Position and inner size, or undefined when the shape has none. */
+  /**
+   * Position (in the coordinates of a group around the shape) and inner
+   * size as shown, or undefined when the shape has none. Resizing a group
+   * scales its boxes, but neither their insets nor their text.
+   */
   geometry(): BoxGeometry | undefined {
     const xfrm = this.xfrm();
     if (!xfrm) return undefined;
@@ -214,35 +218,43 @@ export class ShapeStyles {
         .find((v) => v !== undefined) ?? fallback) / EMU_PER_PT;
     const x = numberAttr(off, 'x') / EMU_PER_PT;
     const y = numberAttr(off, 'y') / EMU_PER_PT;
+    const size = {
+      cx: numberAttr(ext, 'cx') / EMU_PER_PT,
+      cy: numberAttr(ext, 'cy') / EMU_PER_PT,
+    };
+    for (let group = groupOf(this.shape); group; group = groupOf(group)) {
+      const scale = groupScale(group);
+      size.cx *= scale.x;
+      size.cy *= scale.y;
+    }
     return {
       x,
       y,
-      width:
-        numberAttr(ext, 'cx') / EMU_PER_PT -
-        inset('lIns', 91440) -
-        inset('rIns', 91440),
-      height:
-        numberAttr(ext, 'cy') / EMU_PER_PT -
-        inset('tIns', 45720) -
-        inset('bIns', 45720),
+      width: size.cx - inset('lIns', 91440) - inset('rIns', 91440),
+      height: size.cy - inset('tIns', 45720) - inset('bIns', 45720),
     };
   }
 
   /** Reasons the text of this shape cannot be measured, if any. */
   unsupported(): string | undefined {
-    const bodyPr = this.bodyPrs()[0];
-    const vert = bodyPr?.getAttribute('vert');
-    if (vert && vert !== 'horz') return 'vertical text';
-    if (bodyPr?.getAttribute('wrap') === 'none')
-      return 'text that does not wrap';
-    if ((numberAttr(bodyPr, 'numCol') ?? 1) > 1)
+    // The shape's own setting, else the inherited one
+    const setting = (name: string) =>
+      this.bodyPrs()
+        .find((b) => b.hasAttribute(name))
+        ?.getAttribute(name);
+    if ((setting('vert') ?? 'horz') !== 'horz') return 'vertical text';
+    if (setting('wrap') === 'none') return 'text that does not wrap';
+    if (Number(setting('numCol') ?? 1) > 1)
       return 'text columns inside the shape';
     return undefined;
   }
 
   /** "Shrink text on overflow" as stored by PowerPoint. */
   private autofit(): { fontScale: number; lineReduction: number } {
-    const fit = child(this.bodyPrs()[0], 'a:normAutofit');
+    const own = this.bodyPrs().find((b) =>
+      ['a:normAutofit', 'a:noAutofit', 'a:spAutoFit'].some((t) => child(b, t)),
+    );
+    const fit = child(own, 'a:normAutofit');
     return {
       fontScale: (numberAttr(fit, 'fontScale') ?? 100000) / 100000,
       lineReduction: (numberAttr(fit, 'lnSpcReduction') ?? 0) / 100000,
@@ -402,6 +414,23 @@ export class ShapeStyles {
     });
   }
 }
+
+/** The nearest p:grpSp around a shape, if it is grouped. */
+export const groupOf = (shape: XmlElement): XmlElement | undefined => {
+  const parent = shape?.parentNode as XmlElement;
+  return parent?.tagName === 'p:grpSp' ? parent : undefined;
+};
+
+/** How much a group enlarges the shapes in it: its size on their own scale. */
+export const groupScale = (group: XmlElement): { x: number; y: number } => {
+  const xfrm = path(group, 'p:grpSpPr', 'a:xfrm');
+  const scale = (name: string) => {
+    const size = numberAttr(child(xfrm, 'a:ext'), name);
+    const inner = numberAttr(child(xfrm, 'a:chExt'), name);
+    return size !== undefined && inner ? size / inner : 1;
+  };
+  return { x: scale('cx'), y: scale('cy') };
+};
 
 /** Theme font names from a theme part. */
 export const themeFonts = (

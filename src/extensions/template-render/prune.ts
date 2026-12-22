@@ -1,8 +1,7 @@
 import { posix } from 'path';
 import JSZip from 'jszip';
-import { readText } from './zip-text';
+import { readDecoded, readText } from './zip-text';
 import { PptPaths } from '../../helper/ppt-paths';
-import { escapeRegExp } from '../regexp-escape';
 
 /**
  * The cleanup of renderDeck: removes every part of the package that no
@@ -17,7 +16,7 @@ import { escapeRegExp } from '../regexp-escape';
  * relationship behind).
  */
 export const removeUnreachableParts = async (zip: JSZip): Promise<void> => {
-  const files = new Set(
+  const files = new PartNames(
     Object.keys(zip.files).filter((name) => !zip.files[name].dir),
   );
   const reachable = new Set<string>(['[Content_Types].xml']);
@@ -25,36 +24,58 @@ export const removeUnreachableParts = async (zip: JSZip): Promise<void> => {
 
   while (queue.length) {
     const part = queue.shift();
-    const relsPath = relsOf(part);
-    if (!files.has(relsPath)) continue;
+    const relsPath = files.find(relsOf(part));
+    if (!relsPath) continue;
     reachable.add(relsPath);
-    const rels = await readText(zip, relsPath);
-    const relations = parseRelationships(rels);
-    // the part's own text, read only if it relates to pictures
-    let content: string | undefined;
+    const relations = parseRelationships(await readDecoded(zip, relsPath));
+    // the picture ids the part uses, read only if it relates to pictures
+    let used: Set<string> | undefined;
     for (const relation of relations) {
       if (relation.external) continue;
-      const target = resolveTarget(part, relation.target);
-      if (!target || reachable.has(target) || !files.has(target)) continue;
+      const target = files.find(resolveTarget(part, relation.target));
+      if (!target || reachable.has(target)) continue;
       if (relation.image && part) {
-        content ??= await readText(zip, part);
-        const id = relation.id;
-        if (!content.includes(`"${id}"`) && !content.includes(`'${id}'`)) {
-          continue;
-        }
+        used ??= usedIds(await readDecoded(zip, part), relations);
+        if (!used.has(relation.id)) continue;
       }
       reachable.add(target);
       queue.push(target);
     }
   }
 
-  [...files]
+  files.names
     .filter((file) => !reachable.has(file))
-    .forEach((file) => {
-      zip.remove(file);
-      files.delete(file);
-    });
-  await removeContentTypeOverrides(zip, files);
+    .forEach((file) => zip.remove(file));
+  await removeContentTypeOverrides(zip, new PartNames([...reachable]));
+};
+
+/** The part names of a package. OPC compares them without regard to case. */
+class PartNames {
+  private readonly exact: Set<string>;
+  private readonly lower: Map<string, string>;
+
+  constructor(readonly names: string[]) {
+    this.exact = new Set(names);
+    this.lower = new Map(names.map((name) => [name.toLowerCase(), name]));
+  }
+
+  /** The name as the zip has it. */
+  find(name: string | undefined): string | undefined {
+    if (name === undefined || this.exact.has(name)) return name;
+    return this.lower.get(name.toLowerCase());
+  }
+}
+
+/** The ids of picture `relations` that `content` has between quotes. */
+const usedIds = (content: string, relations: Relationship[]): Set<string> => {
+  const ids = new Set(relations.filter((r) => r.image).map((r) => r.id));
+  const used = new Set<string>();
+  // a quote may end one value and start the next: apostrophes in text
+  for (const [match] of content.matchAll(/["'][^"']*(?=["'])/g)) {
+    const id = match.slice(1);
+    if (ids.has(id)) used.add(id);
+  }
+  return used;
 };
 
 /**
@@ -81,7 +102,7 @@ export const retargetSlideLinks = async (
     (await readText(zip, relsOf(presentation))) ?? '',
   );
   const xml = (await readText(zip, presentation)) ?? '';
-  const slides = [...xml.matchAll(/<p:sldId\b[^>]*>/g)].map(([tag]) => {
+  const slides = [...xml.matchAll(/<p:sldId\b[^<>]*>/g)].map(([tag]) => {
     const id = attribute(tag, 'r:id');
     const relation = presRels.find((r) => r.id === id);
     return relation && resolveTarget(presentation, relation.target);
@@ -147,19 +168,17 @@ export const retargetSlideLinks = async (
 };
 
 /** `xml` without the hlinkClick/hlinkHover elements that use `ids`. */
-const withoutLinks = (xml: string, ids: string[]): string =>
-  ids.reduce((text, id) => {
-    const rid = `\\sr:id\\s*=\\s*(["'])${escapeRegExp(id)}\\2`;
-    return text.replace(
-      new RegExp(
-        `<a:(hlinkClick|hlinkHover)\\b[^<>]*?${rid}[^<>]*?(?:/>|>[\\s\\S]*?</a:\\1>)`,
-        'g',
-      ),
-      '',
-    );
-  }, xml);
+const withoutLinks = (xml: string, ids: string[]): string => {
+  const removed = new Set(ids);
+  return xml.replace(
+    /(<a:(hlinkClick|hlinkHover)\b[^<>]*?)(?:\/>|>[\s\S]*?<\/a:\2>)/g,
+    (link, tag) => (removed.has(attribute(tag, 'r:id')) ? '' : link),
+  );
+};
 
-const RELATIONSHIP = /<(?:\w+:)?Relationship\b[^>]*>/g;
+// without `<`: a tag that never ends must not be searched to the end of the
+// text again and again
+const RELATIONSHIP = /<(?:\w+:)?Relationship\b[^<>]*>/g;
 
 const parseRelationshipTags = (xml: string): string[] =>
   [...xml.matchAll(RELATIONSHIP)].map(([tag]) => tag);
@@ -214,7 +233,7 @@ const decodeEntities = (value: string): string =>
   });
 
 const parseRelationships = (xml: string): Relationship[] =>
-  [...xml.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)].map(([tag]) => ({
+  parseRelationshipTags(xml).map((tag) => ({
     id: attribute(tag, 'Id') ?? '',
     target: attribute(tag, 'Target') ?? '',
     external: attribute(tag, 'TargetMode') === 'External',
@@ -245,12 +264,12 @@ const resolveTarget = (source: string, target: string): string | undefined => {
 /** Drops the content types of parts that are not in the package. */
 const removeContentTypeOverrides = async (
   zip: JSZip,
-  files: Set<string>,
+  files: PartNames,
 ): Promise<void> => {
   const xml = await readText(zip, '[Content_Types].xml');
   if (xml === undefined) return;
   let changed = false;
-  const result = xml.replace(/<(?:\w+:)?Override\b[^>]*>/g, (tag) => {
+  const result = xml.replace(/<(?:\w+:)?Override\b[^<>]*>/g, (tag) => {
     const name = attribute(tag, 'PartName');
     if (!name) return tag;
     let part = name.replace(/^\//, '');
@@ -259,7 +278,7 @@ const removeContentTypeOverrides = async (
     } catch {
       // not percent-encoded
     }
-    if (files.has(part)) return tag;
+    if (files.find(part)) return tag;
     changed = true;
     return '';
   });

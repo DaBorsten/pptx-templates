@@ -364,6 +364,8 @@ export type ImportedElement = {
   hasCreationId?: boolean;
   sourceArchive: IArchive;
   sourceSlideNumber: number;
+  /** Part the element comes from, if it is not slide `sourceSlideNumber`. */
+  sourcePath?: string;
   callback?: ImportElement['callback'];
   target?: AnalyzedElementType['target'];
   type?: AnalyzedElementType['type'];

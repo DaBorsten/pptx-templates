@@ -197,13 +197,25 @@ export const measureParagraph = (
   };
 };
 
-/** Height of paragraphs stacked in one text box. */
-export const stackHeight = (paragraphs: ParagraphMetrics[]): number =>
-  paragraphs.reduce(
-    (sum, p, i) =>
-      sum +
-      (i > 0 ? p.before : 0) +
-      p.body +
-      (i < paragraphs.length - 1 ? p.after : 0),
-    0,
-  );
+/** Paragraphs stacked in one text box, summed up so that adding is cheap. */
+export type Stack = {
+  /** Of all paragraphs, with the space before the first and after the last. */
+  sum: number;
+  first?: ParagraphMetrics;
+  last?: ParagraphMetrics;
+};
+
+export const stackOf = (paragraphs: ParagraphMetrics[]): Stack => ({
+  sum: paragraphs.reduce((sum, p) => sum + p.before + p.body + p.after, 0),
+  first: paragraphs[0],
+  last: paragraphs[paragraphs.length - 1],
+});
+
+export const joinStacks = (a: Stack, b: Stack): Stack => ({
+  sum: a.sum + b.sum,
+  first: a.first ?? b.first,
+  last: b.last ?? a.last,
+});
+
+export const stackHeight = ({ sum, first, last }: Stack): number =>
+  sum - (first?.before ?? 0) - (last?.after ?? 0);

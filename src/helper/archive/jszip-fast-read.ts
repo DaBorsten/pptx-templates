@@ -90,6 +90,31 @@ const loadedRaw = (file: JSZip.JSZipObject): Raw | undefined => {
   return { name: file.name, bytes, stored: magic === STORE, size };
 };
 
+/** Compressed bytes readPrefix inflates; 64 give at most 66 KB. */
+const PREFIX_INPUT = [64, 512];
+
+/**
+ * The first bytes of a loaded part; undefined for an empty part and one
+ * written since. Empty when 512 compressed bytes give nothing.
+ */
+export const readPrefix = async (
+  file: JSZip.JSZipObject,
+): Promise<Uint8Array | undefined> => {
+  const data = (file as unknown as { _data?: Loaded })._data;
+  const content = data?.compressedContent;
+  if (!(content instanceof Uint8Array)) return undefined;
+  if (data.compression?.magic !== DEFLATE) return content.subarray(0, 512);
+  let prefix = Buffer.alloc(0);
+  for (const input of PREFIX_INPUT) {
+    prefix = zlib.inflateRawSync(content.subarray(0, input), {
+      finishFlush: zlib.constants.Z_SYNC_FLUSH,
+    });
+    // a single byte of a picture can look like half a byte order mark
+    if (prefix.length >= 4) break;
+  }
+  return prefix;
+};
+
 /** The error JSZip would end with, raised before inflating any further. */
 const tooLarge = (raw: Raw, cause: unknown): Error =>
   new Error(

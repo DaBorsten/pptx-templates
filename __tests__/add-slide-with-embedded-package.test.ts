@@ -1,6 +1,7 @@
 import Automizer from '../src/automizer';
 import { XmlRelationshipHelper } from '../src/helper/xml-relationship-helper';
 import { expectXml } from './helpers/expect-xml';
+import { excelWorkbook, oleFrame, previewPng } from './helpers/ole-object';
 import JSZip from 'jszip';
 import fs from 'fs';
 
@@ -21,7 +22,8 @@ const slideWithEmbeddedWorkbook = async (
   const zip = await JSZip.loadAsync(
     fs.readFileSync(`${templateDir}/threeSlidePres.pptx`),
   );
-  zip.file('ppt/embeddings/Microsoft_Excel_Worksheet.xlsx', 'workbook');
+  zip.file('ppt/embeddings/Microsoft_Excel_Worksheet.xlsx', await excelWorkbook());
+  zip.file('ppt/media/preview.png', await previewPng());
 
   const contentTypes = await zip.file('[Content_Types].xml').async('string');
   zip.file(
@@ -34,7 +36,10 @@ const slideWithEmbeddedWorkbook = async (
 
   const rels = 'ppt/slides/_rels/slide1.xml.rels';
   const packageRel = `<Relationship Id="rId90" Type="${PACKAGE_REL}" Target="../embeddings/Microsoft_Excel_Worksheet.xlsx"/>`;
-  const relsXml = await zip.file(rels).async('string');
+  const relsXml = (await zip.file(rels).async('string')).replace(
+    '</Relationships>',
+    `<Relationship Id="rId91" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/preview.png"/></Relationships>`,
+  );
   zip.file(
     rels,
     packageRelFirst
@@ -47,10 +52,7 @@ const slideWithEmbeddedWorkbook = async (
     slide,
     (await zip.file(slide).async('string')).replace(
       '</p:spTree>',
-      '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="90" name="Workbook"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>' +
-        '<p:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></p:xfrm>' +
-        '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">' +
-        '<p:oleObj progId="Excel.Sheet.12" r:id="rId90"><p:embed/></p:oleObj></a:graphicData></a:graphic></p:graphicFrame></p:spTree>',
+      `${oleFrame({ id: 90, name: 'Workbook', progId: 'Excel.Sheet.12', rId: 'rId90', previewRId: 'rId91' })}</p:spTree>`,
     ),
   );
 
@@ -109,7 +111,7 @@ const embeddedWorkbook = async (output: string, slideNumber: number) => {
     ).length,
     rId: packageRels[0]?.getAttribute('Id'),
     target,
-    content: part ? await part.async('string') : undefined,
+    content: part ? await part.async('nodebuffer') : undefined,
     contentTypes: (await expectXml(output, '[Content_Types].xml'))
       .elements('Override')
       .filter((override) => override.getAttribute('PartName') === partName)
@@ -149,7 +151,7 @@ test.each([
     expect(workbook.packageRels).toBe(1);
     expect(workbook.layoutRels).toBe(1);
     expect(workbook.target).toBe('../embeddings/Microsoft_Excel_Worksheet1.xlsx');
-    expect(workbook.content).toBe('workbook');
+    expect(workbook.content).toEqual(await excelWorkbook());
     expect(workbook.contentTypes).toEqual([SHEET]);
     expect(workbook.embeddings).toEqual(['ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx']);
 
@@ -178,6 +180,6 @@ test('embedded Excel objects of two slides are copied as two parts', async () =>
   );
   const second = await embeddedWorkbook(output, 3);
   expect(second.target).toBe('../embeddings/Microsoft_Excel_Worksheet2.xlsx');
-  expect(second.content).toBe('workbook');
+  expect(second.content).toEqual(await excelWorkbook());
   expect(second.contentTypes).toEqual([SHEET]);
 });

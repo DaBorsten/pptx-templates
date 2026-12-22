@@ -9,8 +9,11 @@ import { MultiTextHelper } from '../../helper/multitext-helper';
 import { HtmlToMultiTextHelper } from '../../helper/html-to-multitext-helper';
 import { RenderTemplateOptions, TemplateData } from './types';
 import {
+  chargeOutput,
   EvaluateOptions,
+  expandedSize,
   ExpressionBudget,
+  MAX_EXPRESSION_LENGTH,
   newExpressionBudget,
   parseStatements,
   TemplateExpression,
@@ -25,7 +28,13 @@ import {
   resolveAlias,
   tagSyntax,
 } from './commands';
-import { fillWithImage, ImageTarget, loadImage, placeImages } from './images';
+import {
+  fillWithImage,
+  groupScale,
+  ImageTarget,
+  loadImage,
+  placeImages,
+} from './images';
 import { cloneXml } from './clone';
 import { flowArguments, FlowShown, SlideStyles, TextFlow } from '../text-flow';
 import { log } from '../../helper/logger';
@@ -115,6 +124,7 @@ type BodyTokens = {
   first?: XmlElement;
 };
 
+/** A row, or a tag of the row level (then without `row`). */
 type RowToken = {
   row?: XmlElement;
   cells?: (BodyTokens | undefined)[];
@@ -153,8 +163,10 @@ const STRUCTURAL_TYPES: DirectiveType[] = [
 ];
 /** Tags that work in alt text (renderAltTexts). */
 const ALT_TEXT_TYPES: DirectiveType[] = [...BLOCK_TYPES, 'exec', 'image'];
-/** Tags that produce visible content (keep a table row). */
-const CONTENT_TYPES: DirectiveType[] = ['insert', 'html', 'link'];
+/** Tags that keep a table row; IMAGE for the error it gives in a cell. */
+const CONTENT_TYPES: DirectiveType[] = ['insert', 'html', 'link', 'image'];
+const OPENING_TYPES: DirectiveType[] = ['if', 'for'];
+const CLOSING_TYPES: DirectiveType[] = ['endif', 'endfor'];
 
 /** Children of <a:rPr>, schema order (CT_TextCharacterProperties). */
 const RPR_CHILD_ORDER = [
@@ -260,8 +272,24 @@ const expressions = new WeakMap<
 /** FOR iterations one renderer may run; nesting multiplies, so cap the total. */
 const MAX_LOOP_ITERATIONS = 200_000;
 
+/** Output characters charged per XML element a loop repeats. */
+const ELEMENT_COST = 20;
+
+/** XML elements of a template node, itself included. */
+const elementCounts = new WeakMap<XmlElement, number>();
+const elementCount = (element: XmlElement): number => {
+  let count = elementCounts.get(element);
+  if (count === undefined) {
+    count = 1 + elementsByTagName(element, '*').length;
+    elementCounts.set(element, count);
+  }
+  return count;
+};
+
 export class TemplateRenderer {
   private loopIterations = 0;
+  /** FOR loops around what is being written. */
+  private loopDepth = 0;
   private readonly opening: string;
   private readonly tagPattern: RegExp;
   private readonly evaluation: EvaluateOptions;
@@ -274,7 +302,7 @@ export class TemplateRenderer {
   /** IMAGE values per shape text body, placed once the body is written. */
   private readonly pendingImages = new Map<
     XmlElement,
-    ReturnType<typeof loadImage>[]
+    { tag: string; image: ReturnType<typeof loadImage> }[]
   >();
   /** flow(): the text boxes it fills and the body being rendered. */
   private textFlow?: TextFlow;
@@ -403,8 +431,16 @@ export class TemplateRenderer {
           .join('');
         const keys = new Set<string>();
         for (const match of text.matchAll(this.tagPattern)) {
-          flowArguments(match[1]).forEach((call) => {
+          this.flowCalls(match[1]).forEach((call) => {
             keys.add(call.key);
+            if (keys.size > 1) {
+              const names = [...keys].map((key) =>
+                key.length > 60 ? `${key.slice(0, 60)}…` : key,
+              );
+              throw new TemplateRenderError(
+                `flow() over different lists in one text box: ${names.join(', ')}`,
+              );
+            }
             this.flowSources.set(call.key, call.source);
             if (call.limit) {
               this.flowLimits.set(body, this.compile(call.limit, match[0]));
@@ -414,18 +450,13 @@ export class TemplateRenderer {
             }
           });
         }
-        if (keys.size > 1) {
-          throw new TemplateRenderError(
-            `flow() over different lists in one text box: ${[...keys].join(', ')}`,
-          );
-        }
         if (!keys.size) return;
         // The loop must repeat whole paragraphs to be measured
         const inline = this.childElements(body, 'a:p').some((p) => {
           const tokens = this.tokenizeParagraph(p);
           const tags = tokens.filter((t) => t.kind === 'tag') as TagToken[];
           return (
-            tags.some((t) => flowArguments(t.tag).length) &&
+            tags.some((t) => this.flowCalls(t.tag).length) &&
             tokens.some(
               (t) =>
                 (t.kind === 'text' && t.text.trim() !== '') ||
@@ -461,6 +492,14 @@ export class TemplateRenderer {
         flowCache: this.options.flowCache,
       },
     );
+  }
+
+  /**
+   * The flow() calls in the code of a tag. None in one too long to be
+   * parsed: parseDirective reports it.
+   */
+  private flowCalls(code: string): ReturnType<typeof flowArguments> {
+    return code.length > MAX_EXPRESSION_LENGTH ? [] : flowArguments(code);
   }
 
   private flowEntries(list: unknown): unknown[] {
@@ -534,6 +573,7 @@ export class TemplateRenderer {
     for (const [body, expr] of this.flowLimits) {
       let value = expr.evaluate(scope, options);
       if (isThenable(value)) value = await value;
+      if (Array.isArray(value)) value = this.format(value);
       const limit = Number(value);
       if (!Number.isInteger(limit) || limit < 1) {
         throw new Error(
@@ -614,10 +654,10 @@ export class TemplateRenderer {
   /**
    * flow(): boxes with the same key render and measure the same, so one
    * measurement serves all of them: the shape as it is, without its
-   * position and its id and name. Undefined where a measuring render has
-   * effects beyond its result, which measuring each box repeats: an
-   * errorHandler is called per error, and HTML links add a relationship
-   * per render. Tags that do not parse are left to the full measurement.
+   * position and its id and name, and the scale of the groups around it.
+   * Undefined where a measuring render has effects beyond its result, which
+   * measuring each box repeats: an errorHandler is called per error, and
+   * HTML links add a relationship per render. Tags that do not parse are left to the full measurement.
    */
   private flowMeasureKey(body: XmlElement): string | undefined {
     if (this.options.errorHandler) return undefined;
@@ -636,6 +676,7 @@ export class TemplateRenderer {
         return undefined;
       }
     }
+    const { sx, sy } = groupScale(body.parentNode as XmlElement);
     const shape = cloneXml(body.parentNode as XmlElement, true);
     const childOf = (parent: XmlElement | undefined, tagName: string) =>
       parent && this.childElements(parent, tagName)[0];
@@ -645,7 +686,7 @@ export class TemplateRenderer {
     const cNvPr = childOf(childOf(shape, 'p:nvSpPr'), 'p:cNvPr');
     cNvPr?.removeAttribute('id');
     cNvPr?.removeAttribute('name');
-    return serializeXml(shape);
+    return `${sx} ${sy} ${serializeXml(shape)}`;
   }
 
   /** Shape text bodies and tables, in document order. */
@@ -798,6 +839,11 @@ export class TemplateRenderer {
     let command: ParsedCommand;
     try {
       const resolved = resolveAlias(inner, this.aliases, tag);
+      if (resolved.length > MAX_EXPRESSION_LENGTH) {
+        throw new Error(
+          `A tag of more than ${MAX_EXPRESSION_LENGTH} characters`,
+        );
+      }
       command = parseCommand(
         this.options.fixSmartQuotes ? fixSmartQuotes(resolved) : resolved,
         tag,
@@ -909,7 +955,9 @@ export class TemplateRenderer {
 
   /** Some messages name the tag themselves. */
   private withTag(tag: string, message: string): string {
-    return message.includes(tag) ? message : `${tag}: ${message}`;
+    if (message.includes(tag)) return message;
+    const name = tag.length > 500 ? `${tag.slice(0, 60)}…` : tag;
+    return `${name}: ${message}`;
   }
 
   /**
@@ -1068,7 +1116,12 @@ export class TemplateRenderer {
             },
             scope,
           );
-          await this.evaluate(block.body, loopScope, emit);
+          this.loopDepth++;
+          try {
+            await this.evaluate(block.body, loopScope, emit);
+          } finally {
+            this.loopDepth--;
+          }
         }
       }
     }
@@ -1105,12 +1158,20 @@ export class TemplateRenderer {
     await this.evaluate(blocks, scope, async (token, tokenScope) => {
       switch (token.kind) {
         case 'break':
+          if (!bodyTokens.controlOnly.has(token.paragraph)) {
+            this.chargeRepeated(
+              1,
+              ...this.childElements(token.paragraph, 'a:pPr'),
+            );
+          }
           paragraphs.push({ source: token.paragraph, nodes: [] });
           break;
         case 'node':
+          this.chargeRepeated(0, token.node);
           current().nodes.push(cloneXml(token.node, true) as XmlElement);
           break;
         case 'text':
+          if (this.loopDepth) this.charge(token.text.length);
           current().nodes.push(...this.createRuns(token.run, token.text));
           break;
         case 'tag':
@@ -1147,7 +1208,9 @@ export class TemplateRenderer {
 
     switch (directive.type) {
       case 'insert': {
-        const value = await this.value(tag, async () => {
+        let text: string | undefined;
+        const fallback = await this.value(tag, async () => {
+          const before = this.budget.output;
           const result = await directive.expr.evaluate(scope, this.evaluation);
           if (
             this.options.rejectNullish &&
@@ -1155,9 +1218,11 @@ export class TemplateRenderer {
           ) {
             throw new Error(`"${directive.expr.source}" is ${result}`);
           }
-          return result;
+          text = this.formatCharged(result, before);
         });
-        current.nodes.push(...this.createRuns(run, this.format(value)));
+        current.nodes.push(
+          ...this.createRuns(run, text ?? this.format(fallback)),
+        );
         break;
       }
       case 'hideslide':
@@ -1167,15 +1232,28 @@ export class TemplateRenderer {
         await this.runExec(directive.statements, scope, tag);
         break;
       case 'html': {
-        const html = this.format(await evaluate(directive.expr));
-        if (!html) break;
-        const generated = this.htmlParagraphs(
-          body,
-          current.source,
-          run,
-          html,
-          await this.relations(),
-        );
+        const convert = async (html: string) =>
+          html
+            ? this.htmlParagraphs(
+                body,
+                current.source,
+                run,
+                html,
+                await this.relations(),
+              )
+            : undefined;
+        let failed = true;
+        let generated: XmlElement[] | undefined;
+        const fallback = await this.value(tag, async () => {
+          const before = this.budget.output;
+          const result = await directive.expr.evaluate(scope, this.evaluation);
+          generated = await convert(this.formatCharged(result, before));
+          failed = false;
+        });
+        if (failed) generated = await convert(this.format(fallback));
+        if (!generated) break;
+        // what is before the tag; dropped when that is nothing
+        current.continuation = true;
         generated.forEach((raw) =>
           paragraphs.push({ source: current.source, nodes: [], raw }),
         );
@@ -1187,10 +1265,9 @@ export class TemplateRenderer {
         break;
       }
       case 'link': {
-        const value = await evaluate(directive.expr);
-        if (value === null || value === undefined || value === '') break;
-        const runs = await this.value(tag, async () => {
-          const { link, label } = this.toLink(value);
+        const create = async (value: unknown, before?: number) => {
+          if (value === null || value === undefined || value === '') return [];
+          const { link, label } = this.toLink(value, before);
           const relations = await this.relations();
           if (!relations) {
             throw new Error('LINK needs the slide relationships');
@@ -1201,8 +1278,24 @@ export class TemplateRenderer {
             .filter((n) => n.tagName === 'a:r')
             .forEach((r) => this.setHyperlink(r, relId, link.internal));
           return created;
+        };
+        let runs: XmlElement[] | undefined;
+        const fallback = await this.value(tag, async () => {
+          const before = this.budget.output;
+          runs = await create(
+            await directive.expr.evaluate(scope, this.evaluation),
+            before,
+          );
         });
-        if (Array.isArray(runs)) current.nodes.push(...(runs as XmlElement[]));
+        if (!runs) {
+          // errorHandler may return another link, or only a text
+          try {
+            runs = await create(fallback);
+          } catch {
+            runs = this.createRuns(run, this.format(fallback));
+          }
+        }
+        current.nodes.push(...runs);
         break;
       }
       case 'image': {
@@ -1224,7 +1317,7 @@ export class TemplateRenderer {
         });
         if (!image || typeof image !== 'object' || !('content' in image)) break;
         const pending = this.pendingImages.get(body) ?? [];
-        pending.push(image as ReturnType<typeof loadImage>);
+        pending.push({ tag, image: image as ReturnType<typeof loadImage> });
         this.pendingImages.set(body, pending);
         break;
       }
@@ -1391,11 +1484,11 @@ export class TemplateRenderer {
       await placeImages(
         await this.imageTarget(),
         shape,
-        images,
+        images.map(({ image }) => image),
         text.trim() === '',
       );
     } catch (error) {
-      throw this.tagged(error, 'IMAGE');
+      await this.fail(images[0].tag, error);
     }
   }
 
@@ -1412,6 +1505,7 @@ export class TemplateRenderer {
   /** Clone a run with new text; line breaks become <a:br/>. */
   private createRuns(template: XmlElement, text: string): XmlElement[] {
     if (text === '') return [];
+    this.chargeRepeated(1, template);
     const doc = template.ownerDocument;
     const rPr = this.childElements(template, 'a:rPr')[0];
     const nodes: XmlElement[] = [];
@@ -1422,6 +1516,7 @@ export class TemplateRenderer {
 
     lines.forEach((line, index) => {
       if (index > 0) {
+        this.chargeRepeated(1, template);
         const br = doc.createElement('a:br');
         if (rPr) br.appendChild(cloneXml(rPr, true));
         nodes.push(br as unknown as XmlElement);
@@ -1450,6 +1545,38 @@ export class TemplateRenderer {
       nodes.push(run);
     });
     return nodes;
+  }
+
+  private get budget(): ExpressionBudget {
+    return this.evaluation.budget;
+  }
+
+  private charge(size: number): void {
+    chargeOutput(this.budget, size);
+  }
+
+  /**
+   * Charges elements a loop writes again. The template's own size is
+   * limited already, so nothing is charged outside of loops.
+   */
+  private chargeRepeated(extra: number, ...elements: XmlElement[]): void {
+    if (!this.loopDepth) return;
+    const count = elements.reduce((sum, el) => sum + elementCount(el), extra);
+    this.charge(count * ELEMENT_COST);
+  }
+
+  /**
+   * The text of a value, charged as output as far as the expression has not
+   * paid for it: `before` is the budget before it was evaluated.
+   */
+  private formatCharged(value: unknown, before: number): string {
+    // without a limit both are Infinity
+    const paid = before - this.budget.output || 0;
+    const size = Math.max(paid, expandedSize(value));
+    this.charge(size - paid);
+    const text = this.format(value);
+    this.charge(Math.max(0, text.length - size));
+    return text;
   }
 
   private format(value: unknown): string {
@@ -1506,12 +1633,17 @@ export class TemplateRenderer {
     return this.childElements(scratch, 'a:p');
   }
 
-  private toLink(value: unknown): { link: Link; label: string } {
+  private toLink(
+    value: unknown,
+    before = this.budget.output,
+  ): { link: Link; label: string } {
     const spec =
       value !== null && typeof value === 'object'
         ? (value as { url?: unknown; label?: unknown })
         : { url: value };
-    const url = spec.url;
+    const url = Array.isArray(spec.url)
+      ? this.formatCharged(spec.url, before)
+      : spec.url;
     if (url === null || url === undefined || url === '') {
       throw new Error('LINK needs a url, e.g. {{LINK ({ url, label })}}');
     }
@@ -1524,7 +1656,7 @@ export class TemplateRenderer {
     if (!internal)
       assertLinkScheme(String(url), this.options.allowedLinkSchemes);
     const target = internal ? `../slides/slide${url}.xml` : String(url);
-    const label = this.format(spec.label ?? url);
+    const label = this.formatCharged(spec.label ?? url, before);
     return { link: { target, internal }, label };
   }
 
@@ -1581,49 +1713,46 @@ export class TemplateRenderer {
     const rowTokens: RowToken[] = [];
 
     rows.forEach((row) => {
-      const openers: RowToken[] = [];
-      // Closers before the row's first opener end a block from an earlier
-      // row; they must not close the block this row opens.
-      const leading: RowToken[] = [];
-      const closers: RowToken[] = [];
       let hasContent = false;
+      const rowTags: TagToken[] = [];
+      const allTags: TagToken[] = [];
 
       const cells = this.childElements(row, 'a:tc').map((cell) => {
         const body = this.childElements(cell, 'a:txBody')[0];
         if (!body) return undefined;
         const bodyTokens = this.tokenizeBody(body);
-        const rowLevel = this.extractRowLevelTags(bodyTokens.tokens);
-        rowLevel.closers.forEach((t) =>
-          (openers.length ? closers : leading).push({
-            tag: t.tag,
-            directive: t.directive,
-          }),
-        );
-        rowLevel.openers.forEach((t) =>
-          openers.push({ tag: t.tag, directive: t.directive }),
-        );
-        const extracted = new Set<TextToken>([
-          ...rowLevel.openers,
-          ...rowLevel.closers,
-        ]);
-        bodyTokens.tokens = bodyTokens.tokens.filter((t) => !extracted.has(t));
-        hasContent =
-          hasContent ||
-          bodyTokens.tokens.some(
-            (t) =>
-              (t.kind === 'tag' && CONTENT_TYPES.includes(t.directive.type)) ||
-              (t.kind === 'text' && t.text.trim() !== '') ||
-              (t.kind === 'node' && t.node.tagName === 'a:fld'),
-          );
+        rowTags.push(...this.rowLevelTags(bodyTokens.tokens));
+        for (const token of bodyTokens.tokens) {
+          if (token.kind === 'tag') allTags.push(token);
+          hasContent ||=
+            (token.kind === 'tag' &&
+              CONTENT_TYPES.includes(token.directive.type)) ||
+            (token.kind === 'text' && token.text.trim() !== '') ||
+            (token.kind === 'node' && token.node.tagName === 'a:fld');
+        }
         return bodyTokens;
       });
 
-      // Without an opener, all closers end blocks this row still belongs to
-      if (!openers.length) closers.push(...leading.splice(0));
-      const isControlRow = !hasContent && (openers.length || closers.length);
-      rowTokens.push(...leading, ...openers);
-      if (!isControlRow) rowTokens.push({ row, cells });
-      rowTokens.push(...closers);
+      const rowToken = ({ tag, directive }: TagToken): RowToken => ({
+        tag,
+        directive,
+      });
+      // Nothing but control tags: no row, but the tags still apply
+      if (!hasContent && allTags.length) {
+        rowTokens.push(...allTags.map(rowToken));
+        return;
+      }
+
+      const { before, after } = this.aroundRow(rowTags);
+      const moved = new Set<TextToken>([...before, ...after]);
+      cells.forEach((cell) => {
+        if (cell) cell.tokens = cell.tokens.filter((t) => !moved.has(t));
+      });
+      rowTokens.push(
+        ...before.map(rowToken),
+        { row, cells },
+        ...after.map(rowToken),
+      );
     });
 
     const output: XmlElement[] = [];
@@ -1633,6 +1762,11 @@ export class TemplateRenderer {
       ),
       this.root,
       async (token, scope) => {
+        if (!token.row) {
+          await this.runRowTag(token, scope);
+          return;
+        }
+        this.chargeRepeated(0, token.row);
         const row = cloneXml(token.row, true) as XmlElement;
         const cells = this.childElements(row, 'a:tc');
         for (let c = 0; c < cells.length; c++) {
@@ -1660,19 +1794,40 @@ export class TemplateRenderer {
     this.updateFrameHeight(table, output);
   }
 
-  /** Block tags that are not closed (or opened) within the same cell. */
-  private extractRowLevelTags(tokens: TextToken[]) {
+  /** EXEC and HIDE-SLIDE between rows; ALIAS is collected up front. */
+  private async runRowTag(token: RowToken, scope: Scope): Promise<void> {
+    const { directive, tag } = token;
+    if (directive.type === 'exec') {
+      await this.runExec(directive.statements, scope, tag);
+    } else if (directive.type === 'hideslide') {
+      this.warnHideSlide(directive.tag);
+    }
+  }
+
+  /**
+   * Block tags that are not closed (or opened) within the same cell, and the
+   * EXECs that are not inside a block of the cell, in document order.
+   */
+  private rowLevelTags(tokens: TextToken[]): TagToken[] {
     const stack: TagToken[] = [];
     const closers: TagToken[] = [];
+    /** EXECs outside of a block closed so far, and the blocks open there. */
+    const execs: { token: TagToken; depth: number }[] = [];
 
     tokens.forEach((token) => {
       if (token.kind !== 'tag') return;
       const type = token.directive.type;
-      if (type === 'if' || type === 'for') {
+      if (OPENING_TYPES.includes(type)) {
         stack.push(token);
-      } else if (type === 'endif' || type === 'endfor') {
-        if (stack.length) stack.pop();
-        else closers.push(token);
+      } else if (CLOSING_TYPES.includes(type)) {
+        if (!stack.length) {
+          closers.push(token);
+          return;
+        }
+        stack.pop();
+        while (execs[execs.length - 1]?.depth > stack.length) execs.pop();
+      } else if (type === 'exec') {
+        execs.push({ token, depth: stack.length });
       } else if ((type === 'else' || type === 'elseif') && !stack.length) {
         throw new TemplateRenderError(
           `${token.tag} cannot span table rows; use it inside a cell`,
@@ -1680,7 +1835,37 @@ export class TemplateRenderer {
       }
     });
 
-    return { openers: stack, closers };
+    const found = new Set<TextToken>([
+      ...stack,
+      ...closers,
+      ...execs.map(({ token }) => token),
+    ]);
+    return tokens.filter((t): t is TagToken => found.has(t));
+  }
+
+  /**
+   * Which of the row-level tags apply before the row and which after it; an
+   * EXEC in neither runs where it is in its cell.
+   */
+  private aroundRow(tags: TagToken[]) {
+    const isOneOf = (types: DirectiveType[]) => (t: TagToken) =>
+      types.includes(t.directive.type);
+    const isOpener = isOneOf(OPENING_TYPES);
+    const isCloser = isOneOf(CLOSING_TYPES);
+    const first = tags.findIndex(isOpener);
+    const last = tags.map(isOpener).lastIndexOf(true);
+    // Closers before the row's first opener end a block from an earlier
+    // row; they must not close the block this row opens. An EXEC before an
+    // opener may set what it reads.
+    const before = tags
+      .slice(0, last + 1)
+      .filter((t, i) => i < first || !isCloser(t));
+    const between = tags.slice(first, last + 1).filter(isCloser);
+    // Without an opener, all closers end blocks this row still belongs to
+    const rest = tags.slice(last + 1);
+    const close = rest.findIndex(isCloser);
+    const after = close < 0 ? [] : rest.slice(close);
+    return { before, after: [...between, ...after] };
   }
 
   private updateFrameHeight(table: XmlElement, rows: XmlElement[]): void {

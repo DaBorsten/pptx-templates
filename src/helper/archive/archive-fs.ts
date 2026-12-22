@@ -3,7 +3,6 @@ import { ArchiveError } from '../../errors';
 import Archive from './archive';
 import * as fs from '../../platform';
 import path from 'path';
-import JSZip, { InputType } from 'jszip';
 import { ArchiveParams, AutomizerParams } from '../../types/types';
 import IArchive, { ArchivedFile } from '../../interfaces/iarchive';
 import { XmlDocument } from '../../types/xml-types';
@@ -16,7 +15,14 @@ import {
   makeDirIfNotExists,
 } from '../file-helper';
 import { compressFolder, extractToFolder } from '../jszip-helper';
-import { assertZipLimits, limitsOf } from '../../extensions/limits';
+import { limitsOf, loadZip } from '../../extensions/limits';
+import { isXmlText, notXml } from '../../extensions/limits/xml-part';
+
+/**
+ * Part of the name of an extracted template. Raise it when the checks on
+ * extraction get stricter, so that folders extracted without them are not used.
+ */
+const EXTRACTION_CHECKS = 2;
 
 export default class ArchiveFs extends Archive implements IArchive {
   archive: boolean;
@@ -130,6 +136,7 @@ export default class ArchiveFs extends Archive implements IArchive {
     const key = fs
       .sha256(
         [
+          EXTRACTION_CHECKS,
           path.resolve(file),
           stat?.size,
           stat?.mtimeMs,
@@ -309,6 +316,7 @@ export default class ArchiveFs extends Archive implements IArchive {
       }
 
       const xmlString = buffer.toString();
+      if (!isXmlText(file, xmlString)) throw notXml(file);
       const XmlDocument = this.parseXml(xmlString);
       this.toBuffer(file, XmlDocument);
 
@@ -331,10 +339,8 @@ export default class ArchiveFs extends Archive implements IArchive {
    **/
   async extract(file: string): Promise<ArchiveJszip> {
     const contents = (await this.read(file)) as Buffer;
-    const zip = new JSZip();
     const newArchive = new ArchiveJszip(file, this.params);
-    newArchive.archive = await zip.loadAsync(contents as unknown as InputType);
-    assertZipLimits(newArchive.archive, this.params?.limits);
+    newArchive.archive = await loadZip(contents, this.params?.limits);
     return newArchive;
   }
 }

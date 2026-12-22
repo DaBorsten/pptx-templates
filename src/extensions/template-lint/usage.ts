@@ -43,6 +43,18 @@ type TreeNode = {
   read: boolean;
   /** Used as a whole: everything below counts as read. */
   whole: boolean;
+  /**
+   * Fills `children` and `element` on first use (`expand`): a schema that
+   * refers to itself has no end.
+   */
+  fill?: () => void;
+};
+
+const expand = (n: TreeNode): TreeNode => {
+  const { fill } = n;
+  n.fill = undefined;
+  fill?.();
+  return n;
 };
 
 const node = (kind: TreeNode['kind'], open = false): TreeNode => ({
@@ -68,12 +80,17 @@ const merge = (a: TreeNode | undefined, b: TreeNode | undefined) => {
   const rank = { leaf: 0, array: 1, object: 2 };
   const result = node(rank[a.kind] >= rank[b.kind] ? a.kind : b.kind);
   result.open = a.open || b.open;
-  for (const source of [a, b]) {
-    source.children.forEach((child, key) =>
-      result.children.set(key, merge(result.children.get(key), child)),
-    );
-  }
-  result.element = merge(a.element, b.element);
+  const fill = () => {
+    for (const source of [expand(a), expand(b)]) {
+      source.children.forEach((child, key) =>
+        result.children.set(key, merge(result.children.get(key), child)),
+      );
+    }
+    result.element = merge(a.element, b.element);
+  };
+  // Data is complete already; deferred, a list would nest once per entry
+  if (a.fill || b.fill) result.fill = fill;
+  else fill();
   return result;
 };
 
@@ -120,12 +137,16 @@ const fromSchema = (root: JsonSchema): TreeNode => {
     return current;
   };
 
-  const build = (input: JsonSchema, depth: number): TreeNode => {
+  /** `outer`: the schemas this one is a branch of (allOf, anyOf, oneOf). */
+  const build = (
+    input: JsonSchema,
+    outer: JsonSchema[] = [],
+  ): TreeNode | undefined => {
     const schema = resolve(input);
-    // Unknown or too deep (recursive schemas): anything may be there
-    if (!schema || typeof schema !== 'object' || depth > 20) {
-      return node('leaf', true);
-    }
+    // Unknown: anything may be there
+    if (!schema || typeof schema !== 'object') return node('leaf', true);
+    // A schema among its own branches adds nothing to itself
+    if (outer.includes(schema)) return undefined;
     const types = Array.isArray(schema.type)
       ? schema.type
       : schema.type
@@ -135,9 +156,10 @@ const fromSchema = (root: JsonSchema): TreeNode => {
 
     if (schema.properties || types.includes('object')) {
       const object = node('object');
-      Object.entries(schema.properties ?? {}).forEach(([key, child]) =>
-        object.children.set(key, build(child, depth + 1)),
-      );
+      object.fill = () =>
+        Object.entries(schema.properties ?? {}).forEach(([key, child]) =>
+          object.children.set(key, build(child)),
+        );
       // Same convention as the linter: listed properties close the object
       object.open =
         !!schema.patternProperties ||
@@ -162,9 +184,10 @@ const fromSchema = (root: JsonSchema): TreeNode => {
             ? [schema.items]
             : []),
       ];
-      items.forEach(
-        (item) => (list.element = merge(list.element, build(item, depth + 1))),
-      );
+      list.fill = () =>
+        items.forEach(
+          (item) => (list.element = merge(list.element, build(item))),
+        );
       result = merge(result, list);
     }
     for (const branch of [
@@ -172,13 +195,13 @@ const fromSchema = (root: JsonSchema): TreeNode => {
       ...(schema.anyOf ?? []),
       ...(schema.oneOf ?? []),
     ]) {
-      result = merge(result, build(branch, depth + 1));
+      result = merge(result, build(branch, [...outer, schema]));
     }
     if (result) return result;
     return types.length ? node('leaf') : node('leaf', true);
   };
 
-  return build(root, 0);
+  return build(root);
 };
 
 const IDENTIFIER = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
@@ -226,7 +249,7 @@ export class DataUsageRecorder {
     const walked: string[] = [];
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
-      current.read = true;
+      expand(current).read = true;
       let next: TreeNode | undefined;
       if (current.kind === 'array' && (key === '[]' || isIndex(key))) {
         walked.push('[]');
@@ -297,11 +320,13 @@ export class DataUsageRecorder {
         unused.push(formatPath(keys));
         return;
       }
-      n.children.forEach((child, key) => collect(child, [...keys, key]));
+      expand(n).children.forEach((child, key) =>
+        collect(child, [...keys, key]),
+      );
       if (n.element) collect(n.element, [...keys, '[]']);
     };
     if (this.root && !this.root.whole) {
-      this.root.children.forEach((child, key) => collect(child, [key]));
+      expand(this.root).children.forEach((child, key) => collect(child, [key]));
     }
     return {
       used: [...this.used.values()],

@@ -172,6 +172,8 @@ export class OutputTemplate extends Template implements RootPresTemplate {
       new CountHelper('layouts', this),
       new CountHelper('themes', this),
       new CountHelper('oleObjects', this),
+      new CountHelper('comments', this),
+      new CountHelper('ink', this),
     ];
     this.content = automizer?.content ?? new ContentTracker();
     this.archive.contentTracker = this.content;

@@ -107,6 +107,9 @@ const BLOCK_TAGS = [
   'section',
 ];
 
+/** Elements whose text a browser does not show. */
+const HIDDEN_TAGS = ['head', 'script', 'style', 'title'];
+
 /** Headings: paragraph level styling, relative to a 12pt body default. */
 const HEADING_SIZES: Record<string, number> = {
   h1: 2400,
@@ -223,6 +226,9 @@ export class HtmlToMultiTextHelper {
     const tagName = element.tagName.toLowerCase();
 
     switch (true) {
+      case HIDDEN_TAGS.includes(tagName):
+        return;
+
       case tagName === 'br':
         this.appendBreak(block, inline);
         return;

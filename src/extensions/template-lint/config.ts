@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { nameKey, WatchTarget } from './watch';
+import { readJsonFile } from './json-file';
+import { fileTargets, nameKey, WatchTarget } from './watch';
 
 /** Default config file name, looked up in the current folder. */
 export const CONFIG_FILE = 'pptx-templates.json';
@@ -62,7 +63,7 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const readConfig = (file: string): TemplatesConfig => {
   let config: unknown;
   try {
-    config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    config = readJsonFile(file);
   } catch (error) {
     fail(file, (error as Error).message);
   }
@@ -158,12 +159,12 @@ const escapeRegExp = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** One path segment of a pattern → a regex over a name, with captures. */
-const segmentRegExp = (segment: string): RegExp => {
+const segmentRegExp = (segment: string, placeholders: boolean): RegExp => {
   const seen = new Set<string>();
   let source = '';
   for (const part of segment.split(/(\*|\{[^{}]*\})/)) {
     if (part === '*') source += '.*?';
-    else if (/^\{.*\}$/.test(part)) {
+    else if (placeholders && /^\{.*\}$/.test(part)) {
       const name = part.slice(1, -1);
       // The same name twice in one segment must match the same text
       source += seen.has(name) ? `\\k<${name}>` : `(?<${name}>.+?)`;
@@ -175,7 +176,8 @@ const segmentRegExp = (segment: string): RegExp => {
   return new RegExp(`^${source}$`, caseless ? 'iu' : 'u');
 };
 
-const hasWildcard = (segment: string) => /\*|\{[^{}]*\}/.test(segment);
+const hasWildcard = (segment: string, placeholders: boolean) =>
+  (placeholders ? /\*|\{[^{}]*\}/ : /\*/).test(segment);
 
 /** Folders never searched: dependencies, version control, hidden folders. */
 const skipDir = (name: string) =>
@@ -198,6 +200,8 @@ type Match = { file: string; captures: Record<string, string> };
 const matchPattern = (
   base: string,
   pattern: string,
+  /** Whether `{name}` is a placeholder, not text. */
+  placeholders = true,
 ): { matches: Match[]; targets: WatchTarget[] } => {
   const segments = pattern.split(/[\\/]+/).filter((s) => s && s !== '.');
   const matches: Match[] = [];
@@ -206,7 +210,7 @@ const matchPattern = (
   // Leading segments without wildcards are plain folders (`..` too)
   let start = base;
   let i = 0;
-  while (i < segments.length - 1 && !hasWildcard(segments[i])) {
+  while (i < segments.length - 1 && !hasWildcard(segments[i], placeholders)) {
     start = path.join(start, segments[i++]);
   }
 
@@ -227,7 +231,7 @@ const matchPattern = (
       }
       return;
     }
-    const regexp = segmentRegExp(segment);
+    const regexp = segmentRegExp(segment, placeholders);
     targets.push({
       dir,
       accepts: (name) => regexp.test(name),
@@ -261,6 +265,33 @@ const matchPattern = (
   };
   walk(start, i, Object.create(null));
   return { matches, targets };
+};
+
+/**
+ * The files of the command line. cmd and PowerShell pass `decks/*.pptx` on
+ * as it is; such a pattern becomes the files it matches (`*`, `**`). One
+ * that matches nothing stays, and is reported as a file that is not there.
+ */
+export const expandFiles = (
+  args: string[],
+): { files: string[]; targets: WatchTarget[] } => {
+  const files: string[] = [];
+  const targets: WatchTarget[] = [];
+  for (const arg of args) {
+    if (!arg.includes('*') || fs.existsSync(arg)) {
+      files.push(arg);
+      targets.push(...fileTargets([arg]));
+      continue;
+    }
+    const { root } = path.parse(arg);
+    const found = matchPattern(root || '.', arg.slice(root.length), false);
+    const names = [...new Set(found.matches.map((m) => m.file))].sort((a, b) =>
+      a.localeCompare(b, 'en', { numeric: true }),
+    );
+    files.push(...(names.length ? names : [arg]));
+    targets.push(...found.targets);
+  }
+  return { files, targets };
 };
 
 const fill = (template: string, captures: Record<string, string>) =>

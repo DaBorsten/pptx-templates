@@ -44,9 +44,6 @@ export type IsSlideHiddenOptions = RenderTemplateOptions & {
   flowPages?: number;
 };
 
-const NOTES_REL =
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide';
-
 const elements = (
   parent: XmlDocument | XmlElement,
   tagName: string,
@@ -104,8 +101,9 @@ export const notesPartOf = async (
 ): Promise<string | undefined> => {
   const rels = await readText(zip, PptPaths.slideRels(slide));
   if (!rels) return undefined;
-  const rel = elements(parseXml(rels), 'Relationship').find(
-    (r) => r.getAttribute('Type') === NOTES_REL,
+  // Strict and Transitional OOXML use different relationship namespaces
+  const rel = elements(parseXml(rels), 'Relationship').find((r) =>
+    r.getAttribute('Type')?.endsWith('/notesSlide'),
   );
   const target = rel?.getAttribute('Target');
   if (!target) return undefined;

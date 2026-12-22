@@ -140,14 +140,64 @@ const REGEX_FROM_STRING: unknown[] = [
 /** Longest string `repeat`, `padStart` and `padEnd` may build. */
 const MAX_STRING_LENGTH = 1_000_000;
 
+/** Compare up to text × pattern characters in one native call. */
+const TEXT_SEARCH = new Set<unknown>([
+  String.prototype.includes,
+  String.prototype.indexOf,
+  String.prototype.lastIndexOf,
+  String.prototype.split,
+  String.prototype.replace,
+  String.prototype.replaceAll,
+]);
+
+/** Write out lists inside the list. */
+const LIST_EXPANSION = new Set<unknown>([
+  Array.prototype.flat,
+  Array.prototype.join,
+  Array.prototype.toString,
+  Array.prototype.toLocaleString,
+  Array.prototype.concat,
+]);
+
+const methodsOf = (prototype: object, names?: string[]) =>
+  (names ?? Object.getOwnPropertyNames(prototype))
+    .filter((key) => key !== 'constructor')
+    .map((key) => (prototype as Record<string, unknown>)[key])
+    .filter((value) => typeof value === 'function');
+
+const LIST_METHODS = new Set<unknown>(methodsOf(Array.prototype));
+
+const TEXT_METHODS = new Set<unknown>(methodsOf(String.prototype));
+
+/**
+ * Methods that do not go through the whole list or text they are called on;
+ * what `slice` and `substring` return is charged as output.
+ */
+const DIRECT_ACCESS = new Set<unknown>([
+  ...methodsOf(Array.prototype, ['at', 'pop', 'push', 'slice']),
+  ...methodsOf(String.prototype, [
+    'at',
+    'charAt',
+    'charCodeAt',
+    'codePointAt',
+    'slice',
+    'substr',
+    'substring',
+  ]),
+  ...methodsOf(Map.prototype, ['get', 'has', 'set', 'delete']),
+  ...methodsOf(Set.prototype, ['has', 'add', 'delete']),
+]);
+
 /** Checked by checkCall; wrapped when read as a value (a native callback). */
-const GUARDED_CALLS: unknown[] = [
+const GUARDED_CALLS = new Set<unknown>([
   ...REGEX_FROM_STRING,
   RegExp.prototype.compile,
   String.prototype.repeat,
   String.prototype.padStart,
   String.prototype.padEnd,
-];
+  ...TEXT_SEARCH,
+  ...LIST_METHODS,
+]);
 
 /**
  * Reach prototypes and property descriptors past the key checks
@@ -176,12 +226,68 @@ const UNSAFE_VALUES = new Set<unknown>([
 const MAX_STEPS = 1_000_000;
 /** Characters and list items one evaluate() may produce in total. */
 const MAX_OUTPUT = 20_000_000;
+/** Characters or list items a native call reads for one step. */
+const READS_PER_STEP = 256;
+/** Longest expression that is parsed; nesting is quadratic for some scans. */
+export const MAX_EXPRESSION_LENGTH = 10_000;
+
+/**
+ * Items and characters of a list written out, lists inside it included.
+ * Each list is counted once, so `a = [a, a]` repeated stays cheap here. A
+ * list inside itself has no end.
+ */
+export const expandedSize = (
+  value: unknown,
+  known = new Map<unknown, number>(),
+): number => {
+  if (typeof value === 'string') return value.length;
+  if (!Array.isArray(value)) return 0;
+  let size = known.get(value);
+  if (size !== undefined) return size;
+  known.set(value, Infinity);
+  size = value.length;
+  for (const item of value) {
+    if (typeof item === 'string') size += item.length;
+    else if (Array.isArray(item)) size += expandedSize(item, known);
+  }
+  known.set(value, size);
+  return size;
+};
+
+/** Characters or items a native call can go through in `value`. */
+const readSize = (value: unknown): number => {
+  if (typeof value === 'string' || Array.isArray(value)) return value.length;
+  return ArrayBuffer.isView(value) ? value.byteLength : 0;
+};
+
+const isCollection = (
+  value: unknown,
+): value is Map<unknown, unknown> | Set<unknown> =>
+  value instanceof Map || value instanceof Set;
+
+/** Functions written in a template. */
+const templateFunctions = new WeakSet<object>();
+
+/** An optional chain that met null: the rest of the chain is skipped. */
+const SKIPPED = Symbol('skipped');
 
 /** What evaluate() may still spend; shared by passing the same object. */
 export type ExpressionBudget = { steps: number; output: number };
-// Only set during a synchronous evaluate() and restored after it, so
-// concurrent Automizer instances never see each other's budget.
-let budget: (ExpressionBudget & { shared?: ExpressionBudget }) | undefined;
+type CallBudget = ExpressionBudget & { shared?: ExpressionBudget };
+// Only set during a synchronous evaluate() (or an arrow called after it) and
+// restored after it, so concurrent Automizer instances never see each
+// other's budget.
+let budget: CallBudget | undefined;
+
+const EXHAUSTED =
+  'The template has used up its evaluation steps or output ' +
+  '(too many or too large loops); raise limits.evaluationSteps or ' +
+  'limits.evaluationOutput if you trust it';
+
+/** Charges output that no expression produced, such as repeated text. */
+export const chargeOutput = (shared: ExpressionBudget, size: number): void => {
+  if ((shared.output -= size) < 0) throw new Error(EXHAUSTED);
+};
 
 /**
  * A budget for many evaluate() calls: a template's expressions each have
@@ -282,6 +388,12 @@ export class TemplateExpression {
   private pos = 0;
 
   constructor(source: string) {
+    if (source.length > MAX_EXPRESSION_LENGTH) {
+      throw new TemplateExpressionError(
+        `More than ${MAX_EXPRESSION_LENGTH} characters`,
+        `${source.slice(0, 50)}…`,
+      );
+    }
     this.source = source;
     this.tokens = this.tokenize(source);
     if (!this.tokens.length) this.fail('Empty expression');
@@ -313,11 +425,7 @@ export class TemplateExpression {
   }
 
   private exhausted(): never {
-    this.fail(
-      'The template has used up its evaluation steps or output ' +
-        '(too many or too large loops); raise limits.evaluationSteps or ' +
-        'limits.evaluationOutput if you trust it',
-    );
+    this.fail(EXHAUSTED);
   }
 
   /**
@@ -604,7 +712,12 @@ export class TemplateExpression {
         tokens.push({ type: 'id', value: id[0], start, end: i });
         continue;
       }
-      const op = OPERATORS.find((o) => source.startsWith(o, i));
+      const op = OPERATORS.find(
+        (o) =>
+          source.startsWith(o, i) &&
+          // `a?.5:1` is a condition, as in JavaScript
+          !(o === '?.' && /\d/.test(source.charAt(i + 2))),
+      );
       if (!op) {
         this.fail(`Unexpected character "${char}"`, { start, end: start + 1 });
       }
@@ -820,7 +933,10 @@ export class TemplateExpression {
     node: Node,
     scope: TemplateScope,
     options: EvaluateOptions,
+    /** Evaluated as part of a longer chain, which SKIPPED ends as well. */
+    inChain = false,
   ): unknown {
+    const skipped = inChain ? SKIPPED : undefined;
     const evaluate = (n: Node) => this.evaluateNode(n, scope, options);
     if (budget?.shared && --budget.shared.steps < 0) this.exhausted();
     if (budget && --budget.steps < 0) {
@@ -837,9 +953,12 @@ export class TemplateExpression {
         return result.value;
       }
       case 'member': {
-        const object = evaluate(node.object);
-        if (node.optional && (object === null || object === undefined)) {
-          return undefined;
+        const object = this.evaluateNode(node.object, scope, options, true);
+        if (
+          object === SKIPPED ||
+          (node.optional && (object === null || object === undefined))
+        ) {
+          return skipped;
         }
         return this.getMember(object, evaluate(node.property), options);
       }
@@ -847,12 +966,13 @@ export class TemplateExpression {
         let thisArg: unknown;
         let fn: unknown;
         if (node.callee.type === 'member') {
-          thisArg = evaluate(node.callee.object);
+          thisArg = this.evaluateNode(node.callee.object, scope, options, true);
           if (
-            node.callee.optional &&
-            (thisArg === null || thisArg === undefined)
+            thisArg === SKIPPED ||
+            (node.callee.optional &&
+              (thisArg === null || thisArg === undefined))
           ) {
-            return undefined;
+            return skipped;
           }
           fn = this.getMember(
             thisArg,
@@ -861,7 +981,8 @@ export class TemplateExpression {
             true,
           );
         } else {
-          fn = evaluate(node.callee);
+          fn = this.evaluateNode(node.callee, scope, options, true);
+          if (fn === SKIPPED) return skipped;
         }
         if (typeof fn !== 'function') this.fail('Not a function');
         const args = node.args.map(evaluate);
@@ -871,6 +992,7 @@ export class TemplateExpression {
       case 'unary': {
         const arg = evaluate(node.arg) as number;
         if (node.op === '!') return !arg;
+        this.checkOperand(arg);
         return node.op === '-' ? -arg : +arg;
       }
       case 'cond':
@@ -885,16 +1007,31 @@ export class TemplateExpression {
           const key = this.checkKey(evaluate(entry.key));
           result[key] = evaluate(entry.value);
         });
-        return result;
+        return this.checkThenable(result);
       }
-      case 'arrow':
-        return (...args: unknown[]) => {
+      case 'arrow': {
+        const created = budget;
+        const arrow = (...args: unknown[]) => {
           const vars: Record<string, unknown> = {};
           node.params.forEach((param, i) => (vars[param] = args[i]));
-          return this.charge(
-            this.evaluateNode(node.body, new ArrowScope(vars, scope), options),
-          );
+          const outer = budget;
+          // called after its evaluate(): by String(value), a data function…
+          budget ??= created;
+          try {
+            return this.charge(
+              this.evaluateNode(
+                node.body,
+                new ArrowScope(vars, scope),
+                options,
+              ),
+            );
+          } finally {
+            budget = outer;
+          }
         };
+        templateFunctions.add(arrow);
+        return arrow;
+      }
     }
   }
 
@@ -909,6 +1046,15 @@ export class TemplateExpression {
     if (node.op === '||') return left || evaluate(node.right);
     if (node.op === '??') return left ?? evaluate(node.right);
     const right = evaluate(node.right) as number;
+    if (node.op !== '===' && node.op !== '!==') {
+      this.checkOperand(left);
+      this.checkOperand(right);
+    } else if (typeof left === 'string' && typeof right === 'string') {
+      this.spend(
+        Math.min((left as string).length, (right as string).length) /
+          READS_PER_STEP,
+      );
+    }
     switch (node.op) {
       case '===':
         return left === right;
@@ -942,8 +1088,10 @@ export class TemplateExpression {
   /**
    * Calls a template may not make: compiling code, hiding the callee behind
    * call/apply/bind, building a RegExp from a string (catastrophic
-   * backtracking blocks the process; `allowStringPatterns` permits it) and
-   * building huge strings.
+   * backtracking blocks the process; `allowStringPatterns` permits it),
+   * building huge strings and searching for free. May replace `args` by the
+   * strings and numbers it checked: an object could turn into another value
+   * at the call.
    */
   private checkCall(
     fn: unknown,
@@ -960,6 +1108,20 @@ export class TemplateExpression {
     if (REFLECTION.includes(fn)) {
       this.fail(
         'Reflection (getPrototypeOf, property descriptors, Reflect) is not allowed',
+      );
+    }
+    // Lists are gone through below, and a native callee reads all it gets,
+    // whatever it returns and whoever it calls back.
+    const isNative = !templateFunctions.has(fn as object);
+    for (const arg of args) {
+      if (isNative || typeof arg !== 'string') {
+        this.spend(readSize(arg) / READS_PER_STEP);
+      }
+    }
+    if (isNative && !DIRECT_ACCESS.has(fn)) {
+      this.spend(
+        (isCollection(thisArg) ? thisArg.size : readSize(thisArg)) /
+          READS_PER_STEP,
       );
     }
     // a native callee would call these itself (`list.map(F.call, F)`)
@@ -982,15 +1144,85 @@ export class TemplateExpression {
           '(the allowStringPatterns option permits it)',
       );
     }
-    const length =
-      fn === String.prototype.repeat
-        ? String(thisArg).length * Number(args[0])
-        : fn === String.prototype.padStart || fn === String.prototype.padEnd
-          ? Number(args[0])
-          : 0;
-    if (length > MAX_STRING_LENGTH) {
-      this.fail(`A string longer than ${MAX_STRING_LENGTH} characters`);
+    if (LIST_METHODS.has(fn)) {
+      // `length: 9e15` on any other object would never end
+      if (!Array.isArray(thisArg) && !ArrayBuffer.isView(thisArg)) {
+        this.fail('A list method on something that is not a list');
+      }
+      if (LIST_EXPANSION.has(fn)) this.checkExpansion([thisArg, ...args]);
+      else args.forEach((arg) => this.checkExpansion(arg));
+    } else if (
+      TEXT_METHODS.has(fn) ||
+      !['object', 'function', 'undefined'].includes(typeof thisArg)
+    ) {
+      // a method of a string or number turns lists into text, a text method
+      // also the object it is called on (`list.every(''.concat, [])`)
+      [thisArg, ...args].forEach((value) => this.checkExpansion(value));
     }
+    const pads =
+      fn === String.prototype.padStart || fn === String.prototype.padEnd;
+    const builds = pads || fn === String.prototype.repeat;
+    if ((builds || TEXT_SEARCH.has(fn)) && typeof thisArg === 'object') {
+      this.fail('A text method on something that is not text');
+    }
+    if (builds) {
+      args[0] = Number(args[0]);
+      const length = (args[0] as number) * (pads ? 1 : String(thisArg).length);
+      if (length > MAX_STRING_LENGTH) {
+        this.fail(`A string longer than ${MAX_STRING_LENGTH} characters`);
+      }
+    }
+    if (TEXT_SEARCH.has(fn) && !(args[0] instanceof RegExp)) {
+      if (args[0] !== undefined) args[0] = String(args[0]);
+      this.spend(
+        (String(thisArg).length * Math.max(1, String(args[0]).length)) /
+          READS_PER_STEP,
+      );
+    }
+  }
+
+  /** Charges the steps of work a native call does. */
+  private spend(steps: number): void {
+    if (!budget) return;
+    const whole = Math.floor(steps);
+    if (budget.shared && (budget.shared.steps -= whole) < 0) this.exhausted();
+    if ((budget.steps -= whole) < 0) {
+      this.fail(`More than ${MAX_STEPS} evaluation steps`);
+    }
+  }
+
+  /**
+   * Before a list is turned into text or flattened: lists inside lists
+   * (`a = [a, a]` 30 times) are written out once per occurrence.
+   */
+  private checkExpansion(value: unknown): void {
+    if (!Array.isArray(value)) return;
+    const size = expandedSize(value);
+    if (size > MAX_OUTPUT) {
+      this.fail(`More than ${MAX_OUTPUT} characters or list items produced`);
+    }
+    this.spend(size / READS_PER_STEP);
+  }
+
+  /** Before an operator that reads text, or turns a list into text. */
+  private checkOperand(value: unknown): void {
+    if (typeof value === 'string') this.spend(value.length / READS_PER_STEP);
+    else this.checkExpansion(value);
+  }
+
+  /**
+   * An object with a `then` written in the template would be awaited like a
+   * promise, and never settle if it calls nothing.
+   */
+  private checkThenable<T>(value: T): T {
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      templateFunctions.has((value as { then?: object }).then)
+    ) {
+      this.fail('A function named "then" is not allowed');
+    }
+    return value;
   }
 
   /**
@@ -1025,14 +1257,15 @@ export class TemplateExpression {
   private checkResult<T>(value: T): T {
     const unsafe = (item: unknown) =>
       typeof item === 'function' &&
-      (UNSAFE_VALUES.has(item) || GUARDED_CALLS.includes(item));
+      (UNSAFE_VALUES.has(item) || GUARDED_CALLS.has(item));
     if (unsafe(value) || (Array.isArray(value) && value.some(unsafe))) {
       this.fail('A built-in function that is not allowed as a value');
     }
-    return value;
+    return this.checkThenable(value);
   }
 
   private checkKey(property: unknown): string {
+    this.checkExpansion(property);
     const key = String(property);
     if (isForbiddenKey(key)) {
       this.fail(`Access to "${key}" is not allowed`);
@@ -1065,7 +1298,14 @@ export class TemplateExpression {
     // Passed to a native callback (`list.map(''.match, text)`), these would
     // run without checkCall; the wrapper checks every call.
     // A direct member call already checks and charges the result once.
-    if (!directCall && GUARDED_CALLS.includes(value)) {
+    if (
+      !directCall &&
+      typeof value === 'function' &&
+      (GUARDED_CALLS.has(value) ||
+        TEXT_METHODS.has(value) ||
+        ArrayBuffer.isView(object) ||
+        isCollection(object))
+    ) {
       const fn = value as (...args: unknown[]) => unknown;
       // eslint-disable-next-line @typescript-eslint/no-this-alias
       const self = this;

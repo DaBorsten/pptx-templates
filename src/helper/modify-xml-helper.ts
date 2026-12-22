@@ -7,20 +7,73 @@ import XmlElements, {
   C_DLBLS_CHILD_ORDER,
   C_SER_CHILD_ORDER,
 } from './xml-elements';
-import {
-  XmlDocument,
-  XmlElement,
-  XmlElementCollection,
-} from '../types/xml-types';
+import { XmlDocument, XmlElement } from '../types/xml-types';
 import { log } from './logger';
 
 export default class ModifyXmlHelper {
   root: XmlDocument | XmlElement;
   templates: { [key: string]: XmlElement };
+  /** Elements by parent and tag name, only while `cached()` runs. */
+  private lists?: Map<XmlDocument | XmlElement, Map<string, XmlElement[]>>;
 
   constructor(root: XmlDocument | XmlElement) {
     this.root = root;
     this.templates = {};
+  }
+
+  /**
+   * Keep the elements found by tag name while `callback` runs. xmldom walks
+   * the whole subtree for each lookup, which makes a loop over many rows or
+   * points quadratic.
+   *
+   * Elements that `modify()` creates are taken into account. A `modify`
+   * callback must not add or remove elements that a later modification looks
+   * up again through the same parent.
+   */
+  cached(callback: () => void): void {
+    this.lists = new Map();
+    try {
+      callback();
+    } finally {
+      this.lists = undefined;
+    }
+  }
+
+  private find(parent: XmlDocument | XmlElement, tag: string): XmlElement[] {
+    const known = this.lists?.get(parent)?.get(tag);
+    if (known) {
+      return known;
+    }
+    const found = XmlHelper.collectionToArray(parent.getElementsByTagName(tag));
+    if (this.lists) {
+      if (!this.lists.has(parent)) {
+        this.lists.set(parent, new Map());
+      }
+      this.lists.get(parent).set(tag, found);
+    }
+    return found;
+  }
+
+  /**
+   * Forget the lists that `added`, a new element or the parent of new
+   * elements, made incomplete: those of its ancestors, for the tags in it.
+   */
+  private forget(added: XmlDocument | XmlElement): void {
+    if (!this.lists) {
+      return;
+    }
+    const tags = new Set([(added as XmlElement).tagName]);
+    XmlHelper.collectionToArray(added.getElementsByTagName('*')).forEach(
+      (element) => tags.add(element.tagName),
+    );
+    let node = added;
+    while (node) {
+      const lists = this.lists.get(node);
+      if (lists) {
+        tags.forEach((tag) => lists.delete(tag));
+      }
+      node = node.parentNode as XmlElement;
+    }
   }
 
   modify(tags: ModificationTags, root?: XmlDocument | XmlElement): void {
@@ -48,7 +101,7 @@ export default class ModifyXmlHelper {
         modifier.matchIdx !== undefined
           ? this.assertElementByIdx(tag, root, modifier)
           : this.assertElement(
-              root.getElementsByTagName(tag),
+              this.find(root, tag),
               index,
               tag,
               root,
@@ -92,7 +145,7 @@ export default class ModifyXmlHelper {
   }
 
   assertElement(
-    collection: XmlElementCollection,
+    collection: XmlElement[],
     index: number,
     tag: string,
     parent: XmlDocument | XmlElement,
@@ -106,6 +159,7 @@ export default class ModifyXmlHelper {
 
       if (collection[collection.length - 1] === undefined) {
         this.createElement(parent, tag);
+        this.forget(parent);
       } else {
         const lastSibling = collection[collection.length - 1];
 
@@ -118,8 +172,8 @@ export default class ModifyXmlHelper {
         );
         if (template) {
           sourceSibling = template;
-        } else if (modifier.fromPrevious && collection.item(index - 1)) {
-          sourceSibling = collection.item(index - 1);
+        } else if (modifier.fromPrevious && collection[index - 1]) {
+          sourceSibling = collection[index - 1];
         }
 
         if ((!sourceSibling || modifier.forceCreate) && this.templates[tag]) {
@@ -129,10 +183,16 @@ export default class ModifyXmlHelper {
         const newChild = sourceSibling.cloneNode(true) as XmlElement;
 
         XmlHelper.insertAfter(newChild, lastSibling);
+        this.forget(newChild);
+        if (this.lists && !newChild.getElementsByTagName(tag).length) {
+          // the new last element of the tag: no need to search again
+          collection.push(newChild);
+          this.lists.get(parent).set(tag, collection);
+        }
       }
     }
 
-    const element = parent.getElementsByTagName(tag)[index];
+    const element = this.find(parent, tag)[index];
 
     if (element) {
       this.templates[tag] =
@@ -160,13 +220,15 @@ export default class ModifyXmlHelper {
     modifier: Modification,
   ): XmlElement | false {
     const matchIdx = modifier.matchIdx;
-    const collection = parent.getElementsByTagName(tag);
+    const collection = this.find(parent, tag);
 
-    for (let i = 0; i < collection.length; i++) {
-      const element = collection.item(i) as XmlElement;
-      if (ModifyXmlHelper.getIdxValue(element) === matchIdx) {
-        return element;
-      }
+    const idxValues = collection.map((element) => {
+      const [idx] = this.find(element, 'c:idx');
+      return idx ? Number(idx.getAttribute('val')) : NaN;
+    });
+    const position = idxValues.indexOf(matchIdx);
+    if (position !== -1) {
+      return collection[position];
     }
 
     if (modifier.isRequired === false) {
@@ -193,29 +255,22 @@ export default class ModifyXmlHelper {
     }
     idx.setAttribute('val', String(matchIdx));
 
-    const successor = Array.from(collection).find(
-      (sibling) =>
-        ModifyXmlHelper.getIdxValue(sibling as XmlElement) > matchIdx,
-    ) as XmlElement | undefined;
+    const next = idxValues.findIndex((value) => value > matchIdx);
+    const successor = collection[next];
 
     if (successor) {
       successor.parentNode.insertBefore(newElement, successor);
     } else if (collection.length > 0) {
-      XmlHelper.insertAfter(
-        newElement,
-        collection.item(collection.length - 1) as XmlElement,
-      );
+      XmlHelper.insertAfter(newElement, collection[collection.length - 1]);
     } else {
       const order = tag === 'c:dLbl' ? C_DLBLS_CHILD_ORDER : C_SER_CHILD_ORDER;
       XmlHelper.insertInSchemaOrder(parent as XmlElement, newElement, order);
     }
+    this.forget(newElement);
+    collection.splice(successor ? next : collection.length, 0, newElement);
+    this.lists?.get(parent).set(tag, collection);
 
     return newElement;
-  }
-
-  static getIdxValue(element: XmlElement): number {
-    const idx = element.getElementsByTagName('c:idx').item(0);
-    return idx ? Number(idx.getAttribute('val')) : NaN;
   }
 
   /**
@@ -225,7 +280,7 @@ export default class ModifyXmlHelper {
    * template.
    */
   getFromIndexTemplate(
-    collection: XmlElementCollection,
+    collection: XmlElement[],
     tag: string,
     parent: XmlDocument | XmlElement,
     modifier: Modification,
@@ -233,7 +288,7 @@ export default class ModifyXmlHelper {
     if (
       modifier.fromIndex === undefined ||
       modifier.fromIndex === null ||
-      !collection.item(modifier.fromIndex)
+      !collection[modifier.fromIndex]
     ) {
       return null;
     }
@@ -248,9 +303,9 @@ export default class ModifyXmlHelper {
       ':fromIndex:' +
       modifier.fromIndex;
     if (!this.templates[fromIndexKey]) {
-      this.templates[fromIndexKey] = collection
-        .item(modifier.fromIndex)
-        .cloneNode(true) as XmlElement;
+      this.templates[fromIndexKey] = collection[modifier.fromIndex].cloneNode(
+        true,
+      ) as XmlElement;
     }
     return this.templates[fromIndexKey];
   }
@@ -264,13 +319,8 @@ export default class ModifyXmlHelper {
   getParentIndex(element: XmlElement): number {
     const scope = element.ownerDocument || element.parentNode;
     if (!scope) return 0;
-    const siblings = (scope as XmlElement).getElementsByTagName(
-      element.tagName,
-    );
-    for (let i = 0; i < siblings.length; i++) {
-      if (siblings[i] === element) return i;
-    }
-    return 0;
+    const siblings = this.find(scope as XmlElement, element.tagName);
+    return Math.max(siblings.indexOf(element), 0);
   }
 
   /**
@@ -339,11 +389,13 @@ export default class ModifyXmlHelper {
         });
       }
 
-      if (!valueElement[0].firstChild) {
-        return;
+      const text = XmlHelper.sanitizeText(value);
+      if (valueElement[0].firstChild) {
+        valueElement[0].firstChild.textContent = text;
+      } else {
+        // <c:v/>, e.g. a null value written by an earlier run
+        valueElement[0].appendChild(element.ownerDocument.createTextNode(text));
       }
-
-      valueElement[0].firstChild.textContent = XmlHelper.sanitizeText(value);
       if (index !== undefined) {
         element.setAttribute('idx', String(index));
       }
@@ -368,8 +420,9 @@ export default class ModifyXmlHelper {
     };
 
   static booleanAttribute =
-    (attribute: string, state: boolean) =>
+    (attribute: string, state: boolean | undefined) =>
     (element: XmlElement): void => {
+      if (state === undefined) return;
       element.setAttribute(attribute, state === true ? '1' : '0');
     };
 

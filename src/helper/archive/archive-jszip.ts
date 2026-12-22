@@ -2,7 +2,7 @@ import { Buffer } from 'buffer';
 import { log } from '../logger';
 import Archive from './archive';
 import * as fs from '../../platform';
-import JSZip, { InputType } from 'jszip';
+import JSZip from 'jszip';
 import {
   ArchiveParams,
   AutomizerFile,
@@ -12,7 +12,8 @@ import IArchive, { ArchivedFile } from '../../interfaces/iarchive';
 import { XmlDocument } from '../../types/xml-types';
 import path from 'path';
 import { readFastAsync, rememberWritten } from './jszip-fast-read';
-import { assertZipLimits } from '../../extensions/limits';
+import { loadZip } from '../../extensions/limits';
+import { isXmlPart, notXml } from '../../extensions/limits/xml-part';
 
 export default class ArchiveJszip extends Archive implements IArchive {
   archive: JSZip;
@@ -42,9 +43,7 @@ export default class ArchiveJszip extends Archive implements IArchive {
     } else {
       this.file = this.filename as Buffer;
     }
-    const zip = new JSZip();
-    this.archive = await zip.loadAsync(this.file as unknown as InputType);
-    assertZipLimits(this.archive, this.params?.limits);
+    this.archive = await loadZip(this.file, this.params?.limits);
 
     return this;
   }
@@ -110,11 +109,8 @@ export default class ArchiveJszip extends Archive implements IArchive {
   async extract(file: string): Promise<ArchiveJszip> {
     const contents = (await this.read(file, 'nodebuffer')) as Buffer;
 
-    const zip = new JSZip();
-
     const newArchive = new ArchiveJszip(file, this.params);
-    newArchive.archive = await zip.loadAsync(contents as unknown as InputType);
-    assertZipLimits(newArchive.archive, this.params?.limits);
+    newArchive.archive = await loadZip(contents, this.params?.limits);
 
     return newArchive;
   }
@@ -172,6 +168,7 @@ export default class ArchiveJszip extends Archive implements IArchive {
         xmlString = (await this.read(file, 'string')) as string;
       }
 
+      if (!(await isXmlPart(this.archive.files[file]))) throw notXml(file);
       const XmlDocument = this.parseXml(xmlString);
       this.toBuffer(file, XmlDocument);
 

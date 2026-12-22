@@ -1,4 +1,6 @@
 import JSZip from 'jszip';
+import { hasXmlName, isXmlPart } from './xml-part';
+import { readZipDirectory } from './zip-directory';
 
 /**
  * How much memory and time a template and its data may cost, so that an
@@ -58,7 +60,11 @@ export const limitsOf = (limits?: Limits): Required<Limits> => {
   return result;
 };
 
-const XML_PART = /\.(xml|rels|vml)$/i;
+/**
+ * Bytes of all entry names and comments of a zip.
+ * shortcut: fixed, not an option; make it one when a real deck needs more.
+ */
+const MAX_NAMES = 16 * 1024 ** 2;
 
 const sizeOf = (file: JSZip.JSZipObject): number => {
   const size = (file as unknown as { _data?: { uncompressedSize?: unknown } })
@@ -75,13 +81,38 @@ const tooMuch = (what: string, key: keyof Limits, limit: number) =>
   );
 
 /**
+ * Throws when loading the zip would already take too much: JSZip reads every
+ * entry of its directory and decodes every name before `zip` exists.
+ */
+const assertZipDirectory = (content: unknown, limits?: Limits): void => {
+  const max = limitsOf(limits);
+  const directory = readZipDirectory(content);
+  if (!directory) return;
+  if (directory.shared) {
+    throw new Error('zip entries share a local header (zip bomb?)');
+  }
+  if (directory.names > MAX_NAMES) {
+    throw new Error(
+      `zip entry names of more than ${MAX_NAMES} bytes in all (zip bomb?)`,
+    );
+  }
+  if (directory.entries > max.entries) {
+    throw tooMuch(`${directory.entries} zip entries`, 'entries', max.entries);
+  }
+};
+
+/**
  * Throws when the zip headers of `zip` give more than `limits` allow. Read
  * before anything is inflated; reading never inflates past a header's size
  * (Node: zlib's maxOutputLength, browser: a counted stream).
  */
-export const assertZipLimits = (zip: JSZip, limits?: Limits): void => {
+export const assertZipLimits = async (
+  zip: JSZip,
+  limits?: Limits,
+): Promise<void> => {
   const max = limitsOf(limits);
   const files = Object.values(zip.files);
+  // again: a kept template may be rendered with other limits
   if (files.length > max.entries) {
     throw tooMuch(`${files.length} zip entries`, 'entries', max.entries);
   }
@@ -90,7 +121,7 @@ export const assertZipLimits = (zip: JSZip, limits?: Limits): void => {
   for (const file of files) {
     const size = sizeOf(file);
     total += size;
-    if (!XML_PART.test(file.name)) continue;
+    if (!hasXmlName(file.name) && !(await isXmlPart(file))) continue;
     xml += size;
     if (size > max.xmlPartSize) {
       throw tooMuch(
@@ -109,17 +140,21 @@ export const assertZipLimits = (zip: JSZip, limits?: Limits): void => {
 };
 
 /** Bytes of all XML parts of a loaded zip, by the zip headers. */
-export const xmlSizeOf = (zip: JSZip): number =>
-  Object.values(zip.files)
-    .filter((file) => XML_PART.test(file.name))
-    .reduce((sum, file) => sum + sizeOf(file), 0);
+export const xmlSizeOf = async (zip: JSZip): Promise<number> => {
+  let sum = 0;
+  for (const file of Object.values(zip.files)) {
+    if (await isXmlPart(file)) sum += sizeOf(file);
+  }
+  return sum;
+};
 
-/** `JSZip.loadAsync(content)`, then assertZipLimits. */
+/** `JSZip.loadAsync(content)` within `limits`, the only way to load a template. */
 export const loadZip = async (
   content: Parameters<typeof JSZip.loadAsync>[0],
   limits?: Limits,
 ): Promise<JSZip> => {
+  assertZipDirectory(content, limits);
   const zip = await JSZip.loadAsync(content);
-  assertZipLimits(zip, limits);
+  await assertZipLimits(zip, limits);
   return zip;
 };

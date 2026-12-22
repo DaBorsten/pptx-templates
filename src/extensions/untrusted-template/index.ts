@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import { posix } from 'path';
 import { SaxesParser } from 'saxes';
 import { readFastAsync } from '../../helper/archive/jszip-fast-read';
+import { encodingOf, hasXmlName, isXmlPart } from '../limits/xml-part';
 import { assertLinkScheme } from '../link-scheme';
 
 /**
@@ -39,6 +40,11 @@ export type TemplateFeature =
    * (`ppaction://program`, `macro`, `ole`, `hlinkfile`, `hlinkpres`).
    */
   | 'actions'
+  /**
+   * Office add-ins (web extensions): a task pane can open with the deck and
+   * run code from a catalog the template names, also on a share.
+   */
+  | 'webExtensions'
   /** A DTD, which OOXML does not allow. */
   | 'dtd';
 
@@ -63,6 +69,7 @@ const FEATURES: TemplateFeature[] = [
   'linkedFiles',
   'links',
   'actions',
+  'webExtensions',
   'dtd',
 ];
 
@@ -72,6 +79,7 @@ const OLE_TYPE = /\/oleObject$/i;
 // embedded documents: charts keep their workbook so, slides an OLE object
 const PACKAGE_TYPE = /\/package$/i;
 const ATTACHED_TEMPLATE_TYPE = /\/attachedTemplate$/i;
+const WEB_EXTENSION_TYPES = /\/(webextension|webextensiontaskpanes)$/i;
 const HYPERLINK_TYPE = /\/hyperlink$/i;
 const MACRO_PARTS = /(^|\/)(vbaProject|vbaData)(\.|$)/i;
 const ACTIVEX_PARTS = /(^|\/)activeX[^/]*(\.|\/|$)/i;
@@ -100,6 +108,9 @@ const featureOfRelationship = (
   if (ATTACHED_TEMPLATE_TYPE.test(type)) {
     return { feature: 'attachedTemplate', detail: target };
   }
+  if (WEB_EXTENSION_TYPES.test(type)) {
+    return { feature: 'webExtensions', detail: `Office add-in ${target}` };
+  }
   if (!external) {
     if (OLE_TYPE.test(type)) return { feature: 'oleObjects', detail: target };
     if (PACKAGE_TYPE.test(type) && !/^ppt\/charts\//.test(source)) {
@@ -118,18 +129,70 @@ const featureOfRelationship = (
   }
 };
 
-// Decode the original bytes before any lossy UTF-8 conversion of UTF-16 parts.
-const readXml = async (file: JSZip.JSZipObject): Promise<string> => {
+const DECLARED_ENCODING =
+  /^<\?xml(?=\s)[^<>]*?\sencoding\s*=\s*["']([^"'<>]*)["']/;
+// Encodings in which every ASCII byte is that character.
+const PICTURE_ENCODING = /^(us-ascii|iso-8859-\d+|windows-125\d)$/i;
+
+/** Stops the parser at the root element. */
+const ROOT = Symbol('root');
+
+/** Whether `xml` is a picture: SVG files often have a DTD, which is harmless. */
+const isSvg = (xml: string): boolean => {
+  let root = '';
+  const parser = new SaxesParser({ xmlns: false });
+  parser.on('opentagstart', ({ name }) => {
+    root = name;
+    throw ROOT;
+  });
+  try {
+    parser.write(xml).close();
+  } catch (error) {
+    if (error !== ROOT) return false;
+  }
+  return /^(\w+:)?svg$/.test(root);
+};
+
+/** The text of an XML part; undefined for a picture or what is no XML. */
+const readXml = async (
+  file: JSZip.JSZipObject,
+): Promise<string | undefined> => {
+  // the original bytes: read as UTF-8 text, UTF-16 would be lost
   const bytes =
     ((await readFastAsync(file, 'nodebuffer', false)) as Buffer | undefined) ??
     (await file.async('uint8array'));
-  const encoding =
-    bytes[0] === 0xff && bytes[1] === 0xfe
-      ? 'utf-16le'
-      : bytes[0] === 0xfe && bytes[1] === 0xff
-        ? 'utf-16be'
-        : 'utf-8';
-  return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  const encoding = encodingOf(bytes);
+  const named = hasXmlName(file.name);
+  const start = new TextDecoder(
+    encoding === 'utf-8' ? 'latin1' : encoding,
+  ).decode(bytes.subarray(0, bytes.indexOf(0x3e) + 1)); // to the first '>'
+  const declared = DECLARED_ENCODING.exec(
+    start.replace(/^\xef\xbb\xbf/, ''),
+  )?.[1];
+  // A parser that follows the declaration would read other markup than the
+  // checks below: UTF-7 can hide a relationship in a comment.
+  if (
+    declared !== undefined &&
+    !(encoding === 'utf-8' ? /^utf-8$/i : /^utf-16(le|be)?$/i).test(declared)
+  ) {
+    if (!named && PICTURE_ENCODING.test(declared)) {
+      if (isSvg(new TextDecoder('latin1').decode(bytes))) return undefined;
+    }
+    throw new Error(
+      `${file.name}: the declared encoding ${declared} is not that of ` +
+        `the part (${encoding})`,
+    );
+  }
+  let xml: string;
+  try {
+    xml = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch (error) {
+    // binary data that happens to start like XML
+    if (!named && declared === undefined) return undefined;
+    throw error;
+  }
+  if (named) return xml;
+  return isSvg(xml) ? undefined : xml;
 };
 
 /** Everything in the template that `allow` does not list. */
@@ -153,8 +216,9 @@ export const findTemplateRisks = async (
   for (const name of names) {
     if (MACRO_PARTS.test(name)) found('macros', name, 'VBA project');
     if (ACTIVEX_PARTS.test(name)) found('activeX', name, 'ActiveX control');
-    if (!/\.(xml|rels|vml)$/i.test(name)) continue;
+    if (!(await isXmlPart(zip.files[name]))) continue;
     const xml = await readXml(zip.files[name]);
+    if (xml === undefined) continue;
     if (/<!DOCTYPE/i.test(xml)) {
       found('dtd', name, 'DTD');
       if (!allowed.has('dtd')) continue;

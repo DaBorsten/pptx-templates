@@ -65,6 +65,11 @@ export class MultiTextHelper {
     const txBody = this.getOrCreateTxBody();
     const defaultStyle = this.extractDefaultStyle(txBody);
     this.clearExistingParagraphs(txBody);
+    if (!paragraphs.length) {
+      // a text body needs at least one <a:p>
+      txBody.appendChild(this.document.createElement('a:p'));
+      return;
+    }
     this.createParagraphs(txBody, paragraphs, defaultStyle);
   }
 

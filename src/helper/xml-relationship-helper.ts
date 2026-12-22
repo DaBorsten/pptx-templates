@@ -29,6 +29,7 @@ const STRUCTURAL_RELATIONSHIPS = [
   'notesSlide',
   'notesMaster',
   'theme',
+  'comments',
 ];
 
 /**
@@ -52,6 +53,7 @@ const ELEMENT_RELATIONSHIPS = [
   'audio',
   'video',
   'media',
+  'hdphoto',
 ];
 
 const RELATIONSHIPS_NAMESPACE =
@@ -204,7 +206,11 @@ export class XmlRelationshipHelper {
     check?: boolean,
     assert?: boolean,
     pendingFiles: string[] = [],
+    sourceRels?: string,
   ): Promise<void> {
+    const sourceTargets = sourceRels
+      ? await XmlRelationshipHelper.getTargetsById(sourceArchive, sourceRels)
+      : new Map<string, string>();
     const partDir = this.path.replace(/_rels\/$/, '');
     const part = partDir + this.file.replace(/\.rels$/, '');
     let referencedIds: Set<string>;
@@ -221,19 +227,30 @@ export class XmlRelationshipHelper {
       }
 
       const targetPath = PptPaths.resolveTarget(partDir, targetFile);
+      const id = xmlTarget.getAttribute('Id');
+      const isElementRelationship = ELEMENT_RELATIONSHIPS.includes(type);
+      // With the target of the source, a part of this name in the output is
+      // another one, of the root template or of another source.
+      // A copied ink part can have the name it has in the source, too.
+      const isInk =
+        type === 'customXml' && targetPath.startsWith(PptPaths.inkDir + '/');
+      const isUnchanged =
+        !isElementRelationship &&
+        !isInk &&
+        sourceTargets.get(id) === targetFile;
 
       if (
-        this.archive.fileExists(targetPath) ||
+        (!isUnchanged && this.archive.fileExists(targetPath)) ||
         pendingFiles.includes(targetPath) ||
         !sourceArchive.fileExists(targetPath)
       ) {
         continue;
       }
 
-      const id = xmlTarget.getAttribute('Id');
-
-      if (ELEMENT_RELATIONSHIPS.includes(type)) {
-        referencedIds = referencedIds ?? (await this.getReferencedIds(part));
+      if (isElementRelationship) {
+        referencedIds =
+          referencedIds ??
+          (await XmlRelationshipHelper.getReferencedIds(this.archive, part));
         if (!referencedIds.has(id)) {
           continue;
         }
@@ -282,9 +299,10 @@ export class XmlRelationshipHelper {
           targetFile.slice(0, targetFile.lastIndexOf('/') + 1) + copiedFilename,
         ),
       );
-      await this.copyContentType(
+      await XmlRelationshipHelper.copyContentType(
         sourceArchive,
         targetPath,
+        this.archive,
         directory + copiedFilename,
       );
 
@@ -294,13 +312,135 @@ export class XmlRelationshipHelper {
     }
   }
 
+  /** Target of every relationship of a rels part, by relationship id. */
+  private static async getTargetsById(
+    archive: IArchive,
+    relsPath: string,
+  ): Promise<Map<string, string>> {
+    const xml = await XmlHelper.getXmlFromArchive(archive, relsPath);
+    return new Map(
+      Array.from(xml.getElementsByTagName('Relationship')).map((rel) => [
+        rel.getAttribute('Id'),
+        rel.getAttribute('Target'),
+      ]),
+    );
+  }
+
+  /**
+   * Removes the relationships of a copied part that are still those of the
+   * source and that no element refers to: their target was not copied (tags,
+   * custom XML), or is another part of the same name.
+   */
+  static async removeUncopied(
+    sourceArchive: IArchive,
+    sourceRels: string,
+    targetArchive: IArchive,
+    targetPart: string,
+  ): Promise<void> {
+    const targetRels = PptPaths.relsOf(targetPart);
+    const xml = await XmlHelper.getXmlFromArchive(targetArchive, targetRels);
+    const sourceTargets = await XmlRelationshipHelper.getTargetsById(
+      sourceArchive,
+      sourceRels,
+    );
+    const candidates = Array.from(
+      xml.getElementsByTagName('Relationship'),
+    ).filter((rel) => {
+      const type = last(rel.getAttribute('Type').split('/'));
+      return (
+        rel.getAttribute('TargetMode') !== 'External' &&
+        ![...STRUCTURAL_RELATIONSHIPS, ...ELEMENT_RELATIONSHIPS].includes(
+          type,
+        ) &&
+        sourceTargets.get(rel.getAttribute('Id')) === rel.getAttribute('Target')
+      );
+    });
+    if (!candidates.length) {
+      return;
+    }
+
+    const referencedIds = await XmlRelationshipHelper.getReferencedIds(
+      targetArchive,
+      targetPart,
+    );
+    candidates
+      .filter((rel) => !referencedIds.has(rel.getAttribute('Id')))
+      .forEach((rel) => XmlHelper.remove(rel));
+    XmlHelper.writeXmlToArchive(targetArchive, targetRels, xml);
+  }
+
+  /**
+   * Copies the `_rels` of a part that was copied to `target`, and its
+   * pictures under a new name (`<file>-<suffix>.<extension>`). The target
+   * copy is edited: the source DOM is cached and shared by later copies.
+   */
+  static async copyPartRels(
+    sourceArchive: IArchive,
+    source: string,
+    targetArchive: IArchive,
+    target: string,
+    suffix: string,
+  ): Promise<void> {
+    const sourceRels = PptPaths.relsOf(source);
+    if (!sourceArchive.fileExists(sourceRels)) return;
+    const targetRels = PptPaths.relsOf(target);
+    await FileHelper.zipCopy(
+      sourceArchive,
+      sourceRels,
+      targetArchive,
+      targetRels,
+    );
+    const relsXml = await XmlHelper.getXmlFromArchive(
+      targetArchive,
+      targetRels,
+    );
+    for (const rel of Array.from(
+      relsXml.getElementsByTagName('Relationship'),
+    )) {
+      const type = rel.getAttribute('Type');
+      const relTarget = rel.getAttribute('Target');
+      if (rel.getAttribute('TargetMode') !== 'External') {
+        if (type?.endsWith('/image') && relTarget.startsWith('../media/')) {
+          const file = relTarget.slice('../media/'.length);
+          const extension = FileHelper.getFileExtension(file);
+          const name = `${file}-${suffix}.${extension}`;
+          await XmlHelper.appendImageExtensionToContentType(
+            targetArchive,
+            extension,
+          );
+          await FileHelper.zipCopy(
+            sourceArchive,
+            PptPaths.media(file),
+            targetArchive,
+            PptPaths.media(name),
+          );
+          rel.setAttribute('Target', `../media/${name}`);
+        } else {
+          log.warn(
+            `${source} relates to ${relTarget} (${type}); ` +
+              'copied unchanged, it may not resolve in the output.',
+          );
+        }
+      }
+      targetArchive.contentTracker?.trackRelation(targetRels, {
+        Id: rel.getAttribute('Id'),
+        Target: rel.getAttribute('Target'),
+        Type: type,
+      });
+    }
+    XmlHelper.writeXmlToArchive(targetArchive, targetRels, relsXml);
+  }
+
   /**
    * The relationship ids the elements of a part refer to (`r:id`,
    * `r:embed`, `r:link`, …).
    */
-  private async getReferencedIds(part: string): Promise<Set<string>> {
+  static async getReferencedIds(
+    archive: IArchive,
+    part: string,
+  ): Promise<Set<string>> {
     const ids = new Set<string>();
-    const xml = await XmlHelper.getXmlFromArchive(this.archive, part);
+    const xml = await XmlHelper.getXmlFromArchive(archive, part);
     const elements = xml.getElementsByTagName('*');
 
     for (let i = 0; i < elements.length; i++) {
@@ -320,12 +460,13 @@ export class XmlRelationshipHelper {
   }
 
   /**
-   * Registers `targetPath` in the content types of this archive, with the
+   * Registers `targetPath` in the content types of `targetArchive`, with the
    * content type `sourcePath` has in the source archive.
    */
-  private async copyContentType(
+  static async copyContentType(
     sourceArchive: IArchive,
     sourcePath: string,
+    targetArchive: IArchive,
     targetPath: string,
   ): Promise<void> {
     const extension = last(sourcePath.split('.')).toLowerCase();
@@ -355,7 +496,7 @@ export class XmlRelationshipHelper {
     }
 
     const targetTypes = await XmlHelper.getXmlFromArchive(
-      this.archive,
+      targetArchive,
       PptPaths.contentTypes,
     );
     const targetDefault = find(targetTypes, 'Default', 'Extension', extension);
@@ -379,7 +520,7 @@ export class XmlRelationshipHelper {
     targetTypes.documentElement.appendChild(entry);
 
     XmlHelper.writeXmlToArchive(
-      this.archive,
+      targetArchive,
       PptPaths.contentTypes,
       targetTypes,
     );

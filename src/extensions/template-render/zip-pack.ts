@@ -17,8 +17,8 @@ export type DeflateRaw = (content: Buffer, name: string) => Promise<Buffer>;
  * as with JSZip; stored pictures and other binary parts also stay stored,
  * and pictures the render adds (JPEG, PNG, GIF) are stored as PowerPoint
  * does (JSZip deflated them, for about 1 % less, at most of the time it
- * took to pack a deck with photos). No ZIP64: a deck needs less
- * than 4 GB and 65535 parts; above that, JSZip packs it.
+ * took to pack a deck with photos). No ZIP64, which JSZip cannot write
+ * either: a deck above 4 GB or 65535 parts is an error.
  */
 export const packPptx = async (
   zip: JSZip,
@@ -47,8 +47,8 @@ export const packPptx = async (
     (sum, e) => sum + 30 + e.name.length + e.data.length,
     0,
   );
-  if (entries.length > 0xffff || size > 0xfffffffe) {
-    return generateWithJszip(zip);
+  if (size > 0xfffffffe) {
+    throw new Error(`the deck has ${size} bytes, a .pptx can hold 4 GB`);
   }
 
   const chunks: Buffer[] = [];
@@ -154,6 +154,11 @@ const partNames = (zip: JSZip): string[] => {
   // PowerPoint expects nothing about the order, but this is the usual one
   const first = names.indexOf('[Content_Types].xml');
   if (first > 0) names.unshift(...names.splice(first, 1));
+  if (names.length > 0xffff) {
+    throw new Error(
+      `the deck has ${names.length} parts, a .pptx can hold ${0xffff}`,
+    );
+  }
   return names;
 };
 

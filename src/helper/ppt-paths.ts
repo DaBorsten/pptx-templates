@@ -19,6 +19,7 @@ export class PptPaths {
   static readonly presentation = 'ppt/presentation.xml';
   static readonly presentationRels = 'ppt/_rels/presentation.xml.rels';
   static readonly contentTypes = '[Content_Types].xml';
+  static readonly commentAuthors = 'ppt/commentAuthors.xml';
   static readonly mediaDir = 'ppt/media';
   static readonly drawingsDir = 'ppt/drawings';
   static readonly slidesDir = 'ppt/slides';
@@ -29,6 +30,8 @@ export class PptPaths {
   static readonly chartsDir = 'ppt/charts';
   static readonly diagramsDir = 'ppt/diagrams';
   static readonly embeddingsDir = 'ppt/embeddings';
+  static readonly commentsDir = 'ppt/comments';
+  static readonly inkDir = 'ppt/ink';
 
   /**
    * Generic numbered part: `ppt/<prefix>s/<prefix><n>.xml`.
@@ -124,6 +127,26 @@ export class PptPaths {
       }
     }
     return segments.join('/');
+  }
+
+  /**
+   * The relative form of an absolute `Target` (`/ppt/media/image1.png`) of a
+   * relationship of a part in `partDir`; the reverse of `resolveTarget`.
+   */
+  static relativeTarget(partDir: string, target: string): string {
+    const from = partDir.split('/').filter(Boolean);
+    const to = target.split('/').filter(Boolean);
+    let common = 0;
+    while (common < from.length && from[common] === to[common]) common++;
+    return '../'.repeat(from.length - common) + to.slice(common).join('/');
+  }
+
+  static comments(n: number): string {
+    return `${PptPaths.commentsDir}/comment${n}.xml`;
+  }
+
+  static ink(n: number): string {
+    return `${PptPaths.inkDir}/ink${n}.xml`;
   }
 
   /**

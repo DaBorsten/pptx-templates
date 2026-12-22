@@ -7,11 +7,17 @@ This generator can only be used on the server-side and requires a [Node.js](http
 
 ## Shape Types
 
-At the moment, you might encounter difficulties with special shape types that require additional relations (e.g., hyperlinks, video and audio may not work correctly). However, most shape types, including connection shapes, tables, and charts, are already supported. If you encounter any issues, please feel free to [report any issue](https://github.com/DaBorsten/pptx-templates/issues/new).
+Most shape types are supported, including connection shapes, tables, charts, diagrams, pictures, video and audio, also several of them in one group. OLE objects (such as an embedded Excel sheet) are copied with their slide, but cannot be added to another slide with `addElement()`. If you encounter any issues, please feel free to [report any issue](https://github.com/DaBorsten/pptx-templates/issues/new).
 
 ## Chart Types
 
 Extended chart types, like waterfall or map charts, are basically supported. You might need additional modifiers to handle extended properties, which are not implemented yet. Please help to improve `pptx-templates` and [report](https://github.com/DaBorsten/pptx-templates/issues/new) issues regarding extended charts.
+
+A chart without an embedded workbook (linked data), or with a binary one (`.xlsb`, `.bin`), can be positioned and formatted, but `modify.setChartData()` and the other modifiers that write to the workbook throw an error. A custom callback gets `undefined` as its workbook argument.
+
+## Comments, tags and custom data
+
+`addSlide()` copies classic comments with their authors. Modern (threaded) comments, tags and custom XML data of a slide are not copied. Ink drawings are.
 
 ## Animations
 

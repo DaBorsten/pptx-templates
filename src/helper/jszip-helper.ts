@@ -4,7 +4,7 @@ import * as fs from '../platform';
 import path from 'path';
 import JSZip from 'jszip';
 import { MAX_PART_SIZE, readFastAsync } from './archive/jszip-fast-read';
-import { assertZipLimits, Limits } from '../extensions/limits';
+import { Limits, loadZip } from '../extensions/limits';
 
 /** Most bytes extractToFolder writes for one template. */
 const MAX_EXTRACTED_SIZE = 4 * MAX_PART_SIZE;
@@ -83,8 +83,7 @@ export const extractToFolder = async (
   const root = path.resolve(destDir);
   await fs.mkdir(root, { recursive: true });
 
-  const zip = await new JSZip().loadAsync(await fs.readFile(srcFile));
-  assertZipLimits(zip, limits);
+  const zip = await loadZip(await fs.readFile(srcFile), limits);
 
   let extracted = 0;
   for (const entry of Object.values(zip.files)) {

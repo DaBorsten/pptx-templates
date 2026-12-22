@@ -147,10 +147,14 @@ export class OLEObject extends Shape implements IShapeAction {
     const sourceFilePath = PptPaths.embedding(oleObject.file.split('/').pop());
     this.sourceRelType = oleObject.type || REL_TYPE_OLE_OBJECT;
 
-    this.createdRid = await XmlRelationshipHelper.getNextRelId(
-      this.targetArchive,
-      this.targetSlideRelFile,
-    );
+    // On an added slide the relationship keeps its id: modifyElement() puts
+    // a clone of the source element, with the source's id, on the slide.
+    this.createdRid = oleObjects
+      ? this.sourceRid
+      : await XmlRelationshipHelper.getNextRelId(
+          this.targetArchive,
+          this.targetSlideRelFile,
+        );
 
     this.embeddingFile = this.getFreeTargetFile(sourceFilePath);
     this.embeddingContentType = await this.getSourceContentType(sourceFilePath);

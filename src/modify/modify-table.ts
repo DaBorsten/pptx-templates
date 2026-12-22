@@ -8,6 +8,7 @@ import {
 } from '../types/table-types';
 import {
   Border,
+  Color,
   Modification,
   ModificationTags,
   ModifyCallback,
@@ -20,6 +21,30 @@ import {
   XmlElementCollection,
 } from '../types/xml-types';
 import { GeneralHelper } from '../helper/general-helper';
+import XmlElements from '../helper/xml-elements';
+
+const CELL_FILL_TAGS = [
+  'a:noFill',
+  'a:solidFill',
+  'a:gradFill',
+  'a:blipFill',
+  'a:pattFill',
+  'a:grpFill',
+];
+
+/** Children of <a:tcPr>, in OOXML schema order (CT_TableCellProperties). */
+const TCPR_CHILD_ORDER = [
+  'a:lnL',
+  'a:lnR',
+  'a:lnT',
+  'a:lnB',
+  'a:lnTlToBr',
+  'a:lnBlToTr',
+  'a:cell3D',
+  ...CELL_FILL_TAGS,
+  'a:headers',
+  'a:extLst',
+];
 
 export class ModifyTable {
   data: TableData;
@@ -54,12 +79,17 @@ export class ModifyTable {
 
   setRows() {
     const templateRows = this.xml.getElementsByTagName('a:tr').length;
-    this.data.body.forEach((row: TableRow, r: number) => {
-      row.values.forEach((cell, c: number) => {
-        const rowStyles = row.styles && row.styles[c] ? row.styles[c] : {};
-        this.table.modify(
-          this.row(r, this.column(c, this.cell(cell, rowStyles))),
-        );
+    this.table.cached(() => {
+      this.data.body.forEach((row: TableRow, r: number) => {
+        row.values.forEach((cell, c: number) => {
+          const rowStyles = row.styles && row.styles[c] ? row.styles[c] : {};
+          this.table.modify(
+            this.row(r, this.column(c, this.cell(cell, rowStyles))),
+          );
+        });
+      });
+      this.data.body.forEach((row: TableRow, r: number) => {
+        if (!row.values.length) return;
         this.table.modify({
           'a16:rowId': {
             index: r,
@@ -119,9 +149,8 @@ export class ModifyTable {
    * empty clone of their last cell.
    */
   fitRowsToGrid() {
-    const rows = this.xml.getElementsByTagName('a:tr');
-    for (let r = 0; r < rows.length; r++) {
-      const row = rows.item(r);
+    const rows = Array.from(this.xml.getElementsByTagName('a:tr'));
+    for (const row of rows) {
       const cells = Array.from(row.childNodes).filter(
         (node) => (node as XmlElement).tagName === 'a:tc',
       ) as XmlElement[];
@@ -263,9 +292,7 @@ export class ModifyTable {
     };
 
     if (style.background) {
-      cellProps.modify.push(
-        ModifyColorHelper.solidFill(style.background, 'last'),
-      );
+      cellProps.modify.push(this.setCellFill(style.background));
     }
 
     if (style.border) {
@@ -274,6 +301,27 @@ export class ModifyTable {
 
     return cellProps;
   }
+
+  /**
+   * Replace the cell's own fill. The fills of its borders are nested inside
+   * the same <a:tcPr> and stay as they are.
+   */
+  setCellFill =
+    (color: Color): ModifyCallback =>
+    (tcPr) => {
+      if (!color.type) return;
+
+      const fill = XmlHelper.getFirstDirectChild(tcPr, CELL_FILL_TAGS);
+      if (fill) {
+        XmlHelper.remove(fill);
+      }
+      ModifyColorHelper.normalizeColorObject(color);
+      XmlHelper.insertInSchemaOrder(
+        tcPr,
+        new XmlElements(tcPr, { color }).solidFill(),
+        TCPR_CHILD_ORDER,
+      );
+    };
 
   setCellBorder(style: TableRowStyle) {
     const borders = GeneralHelper.arrayify<Border>(style.border);
@@ -329,12 +377,14 @@ export class ModifyTable {
     const tableHeight = this.getTableSize('cy');
     const rowHeight = tableHeight / this.data.body.length;
 
-    this.data.body.forEach((row: TableRow, r: number) => {
-      this.table.modify({
-        'a:tr': {
-          index: r,
-          modify: ModifyXmlHelper.attribute('h', Math.round(rowHeight)),
-        },
+    this.table.cached(() => {
+      this.data.body.forEach((row: TableRow, r: number) => {
+        this.table.modify({
+          'a:tr': {
+            index: r,
+            modify: ModifyXmlHelper.attribute('h', Math.round(rowHeight)),
+          },
+        });
       });
     });
 
@@ -520,6 +570,7 @@ export class ModifyTable {
 
   updateId = (element: XmlElement, tag: string, id: number) => {
     const idElement = element.getElementsByTagName(tag).item(0);
+    if (!idElement) return; // optional, PowerPoint writes it
     const previousId = Number(idElement.getAttribute('val'));
     idElement.setAttribute('val', String(previousId + id));
   };

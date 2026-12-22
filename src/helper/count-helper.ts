@@ -92,6 +92,16 @@ export class CountHelper implements ICounter {
         return CountHelper.countDiagrams(presentation);
       case 'oleObjects':
         return CountHelper.countOleObjects(presentation);
+      case 'comments':
+        return CountHelper.countContentTypeOverrides(
+          presentation,
+          'application/vnd.openxmlformats-officedocument.presentationml.comments+xml',
+        );
+      case 'ink':
+        return CountHelper.countContentTypeOverrides(
+          presentation,
+          'application/inkml+xml',
+        );
     }
 
     throw new Error(`No way to count ${this.name}.`);
@@ -156,6 +166,14 @@ export class CountHelper implements ICounter {
       case 'oleObjects':
         return CountHelper.getHighestNumber(presentation, [
           [PptPaths.embeddingsDir, /^oleObject(\d+)\.[^.]+$/i],
+        ]);
+      case 'comments':
+        return CountHelper.getHighestNumber(presentation, [
+          [PptPaths.commentsDir, /^comment(\d+)\.xml$/i],
+        ]);
+      case 'ink':
+        return CountHelper.getHighestNumber(presentation, [
+          [PptPaths.inkDir, /^ink(\d+)\.xml$/i],
         ]);
     }
 
