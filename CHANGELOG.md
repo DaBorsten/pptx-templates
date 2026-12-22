@@ -6,6 +6,8 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
 ### Changed
 
 - Modifiers that write to a chart's workbook (`setChartData`, …) throw on a
@@ -36,9 +38,9 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 - `checkTemplate` and `untrustedTemplate` refuse an XML part that declares
   another encoding than its bytes have. A UTF-7 declaration could hide a
   linked file.
-- `renderDeck`: relationship parts with unclosed tags, many unused pictures
-  or many removed slide links no longer take quadratic time (1 MB took over a
-  minute).
+- `renderDeck`: relationship parts with unclosed tags, many unused pictures,
+  many removed slide links or unclosed links in a comment no longer take
+  quadratic time (1 MB took over a minute).
 - Functions written in a template keep the evaluation budget when they are
   called later (`toString`, callbacks kept by the data), and an object with
   its own `then` function is refused. Both could block the process forever.
@@ -159,7 +161,8 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
   19.3 ms instead of 51.3 ms when the template is fetched or read again for
   each render, 17.8 ms instead of 29.2 ms when the same buffer is passed
   again, 47.7 ms instead of 50.5 ms for a template never rendered before.
-  Node gains up to a fifth.
+  In Node, rendering a template again is up to about 30 % faster; the first
+  render of a template takes up to about 20 % (a few milliseconds) longer.
 - A new buffer with the same bytes finds the template opened before, while
   the buffer it was last rendered from is still in memory.
 - A part with the bytes of a compressed part of the template (a copied
@@ -942,7 +945,8 @@ for that history.
   into one `.png` part. The fallback now gets the same placeholder PNG that
   pptxgenjs 3.12 wrote.
 
-[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/DaBorsten/pptx-templates/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.1...v0.5.2
