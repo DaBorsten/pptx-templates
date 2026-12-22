@@ -212,7 +212,9 @@ export const retargetSlideLinks = async (
 const withoutLinks = (xml: string, ids: string[]): string => {
   const removed = new Set(ids);
   return xml.replace(
-    /(<a:(hlinkClick|hlinkHover)\b[^<>]*?)(?:\/>|>[\s\S]*?<\/a:\2>)/g,
+    // up to the next link at most, links do not nest: one that never ends (in
+    // a comment) must not be searched to the end of the text again and again
+    /(<a:(hlinkClick|hlinkHover)\b[^<>]*?)(?:\/>|>(?:(?!<a:hlink(?:Click|Hover)\b)[\s\S])*?<\/a:\2>)/g,
     (link, tag) => (removed.has(attribute(tag, 'r:id')) ? '' : link),
   );
 };

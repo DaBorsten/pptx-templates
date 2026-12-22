@@ -92,6 +92,35 @@ test('many removed jump links go in linear time', async () => {
   ]);
 }, 120_000);
 
+test.each(['<a:hlinkClick>', '<a:hlinkClick r:id="rId10">'])(
+  'unclosed links in a comment are read in linear time: %s',
+  async (tag) => {
+    const slideRels = rels(relation('rId10', 'slide', 'slide2.xml'));
+    const comment = `<!--${tag.repeat(100_000)}-->`;
+    const zip = new JSZip()
+      .file('ppt/presentation.xml', '<p:sldId id="256" r:id="rId1"/>')
+      .file(
+        'ppt/_rels/presentation.xml.rels',
+        rels(relation('rId1', 'slide', 'slides/slide1.xml')),
+      )
+      .file(
+        'ppt/slides/slide1.xml',
+        `<p:sld>${comment}<a:hlinkClick r:id="rId10"/></p:sld>`,
+      )
+      .file('ppt/slides/_rels/slide1.xml.rels', slideRels);
+    const template = new JSZip().file(
+      'ppt/slides/_rels/slide1.xml.rels',
+      slideRels,
+    );
+    const run = () => retargetSlideLinks(zip, template, [1]);
+    expect(await elapsed(run)).toBeLessThan(3000);
+    const result = await zip.file('ppt/slides/slide1.xml').async('string');
+    // not toBe: it would print megabytes
+    expect(result === `<p:sld>${comment}</p:sld>`).toBe(true);
+  },
+  120_000,
+);
+
 describe('renderDeck keeps parts in use', () => {
   const LAYOUT = 'ppt/slideLayouts/slideLayout2.xml';
   const deck = () =>
