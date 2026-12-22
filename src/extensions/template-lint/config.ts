@@ -165,7 +165,8 @@ const segmentRegExp = (segment: string, placeholders: boolean): RegExp => {
   for (const part of segment.split(/(\*|\{[^{}]*\})/)) {
     if (part === '*') source += '.*?';
     else if (placeholders && /^\{.*\}$/.test(part)) {
-      const name = part.slice(1, -1);
+      // readConfig allows only NAME; escaping keeps this safe on its own
+      const name = escapeRegExp(part.slice(1, -1));
       // The same name twice in one segment must match the same text
       source += seen.has(name) ? `\\k<${name}>` : `(?<${name}>.+?)`;
       seen.add(name);

@@ -74,7 +74,10 @@ try {
     await sleep(1000);
     text = (await evaluate("document.querySelector('pre')?.textContent")) ?? '';
   }
-  console.log(text);
+  // a stray \r could overwrite printed output
+  for (const line of text.split('\n')) {
+    console.log(line.replace(/\n|\r/g, ''));
+  }
   ws.close();
   if (!/^Done$/m.test(text)) process.exitCode = 1;
 } finally {
