@@ -1,7 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
   "plugins": [
-    "typescript"
+    "typescript",
+    "oxc"
   ],
   "jsPlugins": [
     "eslint-plugin-unused-imports"
@@ -176,6 +177,14 @@
       ],
       "rules": {
         "typescript/no-duplicate-enum-values": "off"
+      }
+    },
+    {
+      "files": [
+        "src/**/*.ts"
+      ],
+      "rules": {
+        "oxc/no-accumulating-spread": "error"
       }
     }
   ]

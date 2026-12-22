@@ -1616,14 +1616,21 @@ caches of unpacked and parsed XML. Larger templates are loaded anew on every
 call, and one that `untrustedTemplate` rejects is not kept. The 16
 templates used last are kept, with up to 4 MiB of XML together. The bytes
 are compared on every call, so editing the buffer in place also works.
-Each render still checks its own limits and trust settings, evaluates the
-tags and measures the current data with the selected fonts.
+A new buffer with the same bytes (a template fetched or read again for each
+render) finds the template opened before, as long as the buffer it was
+last rendered from has not been garbage collected; from then on the new
+buffer keeps it. Each render still checks its own limits and trust
+settings, evaluates the tags and measures the current data with the
+selected fonts.
 
-With native compression, the browser also keeps up to 512 XML and
-relationship parts from the last successful render (1 MiB of input in
-total) and their compressed bytes. Only byte-identical parts reuse their
-compression. These parts can include rendered text. Drop references to the
-template buffer when the preview closes to let the browser reclaim the cache.
+With native compression, the browser also keeps up to 512 parts from the
+last successful render (1 MiB of input in total) and their compressed
+bytes. Only byte-identical parts reuse their compression. These parts can
+include rendered text. A part with the same bytes as a compressed part of
+the template, such as a copied chart or a slide without tags, takes the
+template's compressed bytes: the deck has the same parts, compressed a
+little differently. Drop references to the template buffer when the preview
+closes to let the browser reclaim the cache.
 
 ### What works and what does not
 
@@ -3341,8 +3348,8 @@ Rules for hand-written callbacks:
 
 If a raw callback you wrote turns out to be generally useful, it is a good
 candidate for a new `modify.*` helper — see
-[AGENTS.md](https://github.com/DaBorsten/pptx-templates/blob/main/AGENTS.md) in
-the repository.
+[contributing/modify-helper.md](https://github.com/DaBorsten/pptx-templates/blob/main/contributing/modify-helper.md)
+in the repository.
 
 #### Worked example: shape outline (weight + color)
 

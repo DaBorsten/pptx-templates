@@ -337,8 +337,10 @@ export class Image extends Shape implements IImage, IShapeAction {
       'nodebuffer',
     )) as Buffer;
 
-    const existingFile =
-      await this.targetTemplate.mediaDeduplicator.find(content);
+    const existingFile = await this.targetTemplate.mediaDeduplicator.find(
+      content,
+      { archive: this.sourceArchive, file: sourcePath },
+    );
 
     if (existingFile) {
       this.targetFile = existingFile;

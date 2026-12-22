@@ -9,8 +9,10 @@ import { crc32Table, generateWithJszip, packPptx } from './zip-pack';
  * Where that is missing, JSZip packs the deck with pako, about four times
  * slower; the entries are the same either way.
  */
-export const generatePptx = (zip: JSZip): Promise<Buffer> =>
-  deflateRawSupported() ? packPptx(zip, deflateRaw) : generateWithJszip(zip);
+export const generatePptx = (zip: JSZip, template?: JSZip): Promise<Buffer> =>
+  deflateRawSupported()
+    ? packPptx(zip, deflateRaw, crc32Table, template)
+    : generateWithJszip(zip);
 
 export const crc32 = crc32Table;
 

@@ -60,4 +60,4 @@ Renders every slide of any deck to `__tests__/render-output/<file>/slide-<n>.png
 
 ## Contributing
 
-New features need a test with a template .pptx — prefer reusing the existing templates in `__tests__/pptx-templates/` over adding new binaries. If you are contributing with the help of an AI agent, point it at [AGENTS.md](https://github.com/DaBorsten/pptx-templates/blob/main/AGENTS.md) in the repo root, which states the full rule set for the test tiers.
+New features need a test with a template .pptx — prefer reusing the existing templates in `__tests__/pptx-templates/` over adding new binaries. If you are contributing with the help of an AI agent, point it at [AGENTS.md](https://github.com/DaBorsten/pptx-templates/blob/main/AGENTS.md) in the repo root; the full rule set for the test tiers is in [contributing/testing.md](https://github.com/DaBorsten/pptx-templates/blob/main/contributing/testing.md).

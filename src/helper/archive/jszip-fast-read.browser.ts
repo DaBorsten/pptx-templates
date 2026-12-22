@@ -27,6 +27,9 @@ const checkSize = (file: JSZip.JSZipObject): void => {
 const parts = new WeakMap<JSZip.JSZipObject, string | Buffer>();
 // Loaded parts to keep in `parts` once read, see keepReads in Node's version.
 const keptReads = new WeakSet<JSZip.JSZipObject>();
+// Their text, decoded once: the same string each render also makes the
+// parse cache's lookup cheap (its hash is computed once).
+const texts = new WeakMap<JSZip.JSZipObject, string>();
 const encoder = new TextEncoder();
 const utf8 = new TextDecoder('utf-8', { ignoreBOM: true });
 
@@ -44,6 +47,35 @@ export const keepReads = (zip: JSZip): void =>
     if (/\.(xml|rels)$/i.test(file.name)) keptReads.add(file);
   });
 
+/** As in Node: `to` shares what was read of `from`. */
+export const shareReads = (
+  from: JSZip.JSZipObject,
+  to?: JSZip.JSZipObject,
+): boolean => {
+  const bytes = parts.get(from);
+  if (!keptReads.has(from) || bytes === undefined) return false;
+  if (to) {
+    keptReads.add(to);
+    parts.set(to, bytes);
+    const text = texts.get(from);
+    if (text !== undefined) texts.set(to, text);
+  }
+  return true;
+};
+
+/** As in Node: whether keepReads named the part. */
+export const isKept = (file: object): boolean =>
+  keptReads.has(file as JSZip.JSZipObject);
+
+/** As in Node: the bytes of a kept, loaded part read before. */
+export const knownBytes = (
+  file: JSZip.JSZipObject | undefined,
+): Uint8Array | undefined => {
+  if (!file || !keptReads.has(file)) return undefined;
+  const data = parts.get(file);
+  return typeof data === 'string' ? undefined : data;
+};
+
 const asBuffer = (bytes: Uint8Array): Buffer =>
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
@@ -58,8 +90,19 @@ export const readFast = (
   if (typeof data === 'string') {
     return type === 'string' ? data : asBuffer(encoder.encode(data));
   }
-  if (type === 'string') return utf8.decode(data);
+  if (type === 'string') return textOf(file, data);
   return copy ? Buffer.from(data) : data;
+};
+
+/** `bytes` (the part's) decoded, kept for a part keepReads names. */
+const textOf = (file: JSZip.JSZipObject, bytes: Uint8Array): string => {
+  if (!keptReads.has(file)) return utf8.decode(bytes);
+  let text = texts.get(file);
+  if (text === undefined) {
+    text = utf8.decode(bytes);
+    texts.set(file, text);
+  }
+  return text;
 };
 
 type Loaded = {
@@ -234,7 +277,7 @@ export const readFastAsync = async (
     // invalid UTF-8 even if a previous render requested the part as text.
     const cache = size <= SYNC_INFLATE_MAX && keptReads.has(file);
     if (cache) parts.set(file, bytes);
-    if (type === 'string') return utf8.decode(bytes);
+    if (type === 'string') return cache ? textOf(file, bytes) : utf8.decode(bytes);
     return cache && copy ? Buffer.from(bytes) : bytes;
   }
   // JSZip stores direct zip.file(name, xml) writes as promises.

@@ -271,6 +271,47 @@ export const readFast = (
 };
 
 /**
+ * Lets `to`, a new object for the compressed bytes of `from`, use what
+ * was read of `from`. False if nothing was: `from` is unpacked and
+ * checked only when read.
+ */
+export const shareReads = (
+  from: JSZip.JSZipObject,
+  to?: JSZip.JSZipObject,
+): boolean => {
+  const bytes = loadedBytes.get(from);
+  const text = loadedText.get(from);
+  if (!keptReads.has(from) || (bytes === undefined && text === undefined)) {
+    return false;
+  }
+  if (to) {
+    keptReads.add(to);
+    if (bytes !== undefined) loadedBytes.set(to, bytes);
+    if (text !== undefined) loadedText.set(to, text);
+  }
+  return true;
+};
+
+/** Whether keepReads named the part: its zip is kept between runs. */
+export const isKept = (file: object): boolean =>
+  keptReads.has(file as JSZip.JSZipObject);
+
+/**
+ * The unpacked bytes of a loaded part kept by keepReads, if it has been
+ * read before: never unpacks it. Read only, never hand it out.
+ */
+export const knownBytes = (
+  file: JSZip.JSZipObject | undefined,
+): Uint8Array | undefined => {
+  if (!file || !keptReads.has(file)) return undefined;
+  const bytes = loadedBytes.get(file);
+  if (bytes) return bytes;
+  // valid UTF-8 (toText keeps no other) encodes back to the same bytes
+  const text = loadedText.get(file);
+  return text === undefined ? undefined : Buffer.from(text, 'utf-8');
+};
+
+/**
  * readFast, with large deflated parts inflated on the thread pool instead
  * of leaving them to JSZip. Rejects for a part that inflates to more than
  * its header says.

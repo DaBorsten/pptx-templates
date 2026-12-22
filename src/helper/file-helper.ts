@@ -1,3 +1,4 @@
+import { copyLoadedPart } from '../extensions/part-copy';
 import * as fs from '../platform';
 import path from 'path';
 import { FileInfo, ArchiveParams, AutomizerFile } from '../types/types';
@@ -132,6 +133,17 @@ export class FileHelper {
   ): Promise<IArchive> {
     FileHelper.check(sourceArchive, sourceFile);
     targetArchive.contentTracker?.trackFile(targetFile);
+
+    if (
+      copyLoadedPart(
+        sourceArchive,
+        sourceFile,
+        targetArchive,
+        targetFile || sourceFile,
+      )
+    ) {
+      return targetArchive;
+    }
 
     const content = await sourceArchive
       .read(sourceFile, 'nodebuffer')

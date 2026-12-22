@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import { checkTemplate, renderDeck } from '../src/index';
 import { cachedTemplate } from '../src/extensions/template-render/template-cache';
 import { readFastAsync } from '../src/helper/archive/jszip-fast-read';
+import { collectGarbage } from './helpers/gc';
 
 /*
  * renderDeck keeps opened templates, by path or by the buffer given. What it
@@ -82,15 +83,18 @@ test('limits and trust are checked on every render of a kept template', async ()
 });
 
 /** A zip with `size` bytes of XML, in memory of its own (small Buffers share). */
-const zipOf = async (size: number) => {
+const zipOf = async (size: number, id = '') => {
   const bytes = await new JSZip()
-    .file('a.xml', `<a>${'x'.repeat(size - 7)}</a>`)
+    .file('a.xml', `<a>${id}${'x'.repeat(size - 7 - id.length)}</a>`)
     .generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
   return Buffer.from(new Uint8Array(bytes).buffer);
 };
 
 test('buffers and paths share one limit of templates and of XML', async () => {
-  const small = await Promise.all(Array.from({ length: 17 }, () => zipOf(100)));
+  // other bytes each: a buffer with the same bytes finds a kept template
+  const small = await Promise.all(
+    Array.from({ length: 17 }, (_, i) => zipOf(100, String(i))),
+  );
   const kept = [];
   for (const input of small) kept.push(await cachedTemplate(input));
   // the first one made room; the second is now the one used last
@@ -104,6 +108,48 @@ test('buffers and paths share one limit of templates and of XML', async () => {
   expect(await cachedTemplate(big)).toBe(keptBig);
   expect(await cachedTemplate(small[1])).not.toBe(kept[1]);
   expect(await cachedTemplate(small[0], undefined, 'a.pptx')).not.toBe(path);
+});
+
+test('a new buffer with the same bytes finds the kept template', async () => {
+  const input = await zipOf(100, 'same');
+  const template = await cachedTemplate(input);
+  const copy = Buffer.from(input);
+  expect(await cachedTemplate(copy)).toBe(template);
+  // the last buffer keeps it, and is compared in full
+  expect(await cachedTemplate(copy)).toBe(template);
+
+  // other bytes, same size and same end (the key): the full comparison decides
+  const stored = await new JSZip()
+    .file('a.xml', `<a>${'y'.repeat(6000)}</a>`)
+    .generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+  const big = Buffer.from(new Uint8Array(stored).buffer);
+  const bigTemplate = await cachedTemplate(big);
+  const changed = Buffer.from(new Uint8Array(big).buffer);
+  changed[10] ^= 1; // the time in the local header, not in the directory
+  expect(changed.length).toBe(big.length);
+  expect(changed.length).toBeGreaterThan(4096 + 11);
+  expect(changed.subarray(-4096)).toEqual(big.subarray(-4096));
+  expect(await cachedTemplate(changed)).not.toBe(bigTemplate);
+
+  const deck = await make('Hello');
+  expect(await render(deck, 'Ada')).toContain('Hello Ada');
+  expect(await render(Buffer.from(deck), 'Bob')).toContain('Hello Bob');
+  const edited = await make('Salut');
+  expect(edited.length).toBe(deck.length);
+  expect(await render(edited, 'Ada')).toContain('Salut Ada');
+});
+
+test('a copy of a buffer leaves the template to the buffer still in use', async () => {
+  const input = await zipOf(100, 'in use');
+  // weakly: only the cache may keep the template
+  const template = new WeakRef(await cachedTemplate(input));
+  expect(await cachedTemplate(Buffer.from(new Uint8Array(input).buffer))).toBe(
+    template.deref(),
+  );
+  // the copy and anything only it kept are gone
+  await collectGarbage();
+  expect(template.deref()).toBeDefined();
+  expect(await cachedTemplate(input)).toBe(template.deref());
 });
 
 test('only a template that is kept keeps its parts unpacked', async () => {

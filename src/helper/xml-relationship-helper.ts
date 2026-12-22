@@ -1,3 +1,4 @@
+import { elementsOf } from '../extensions/element-lists';
 import {
   HelperElement,
   RelationshipAttribute,
@@ -679,14 +680,12 @@ export class XmlRelationshipHelper {
     tag = tag || 'Relationship';
 
     const xml = await XmlHelper.getXmlFromArchive(archive, path);
-    const relationshipItems = xml.getElementsByTagName(tag);
+    const relationshipItems = elementsOf(xml, tag);
 
     const rels: Target[] = [];
 
-    for (const i in relationshipItems) {
-      if (relationshipItems[i].getAttribute) {
-        cb(relationshipItems[i], rels);
-      }
+    for (const item of relationshipItems) {
+      cb(item, rels);
     }
 
     return rels;

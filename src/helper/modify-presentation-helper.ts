@@ -5,6 +5,11 @@ import { FileHelper } from './file-helper';
 import IArchive from '../interfaces/iarchive';
 import { XmlDocument, XmlElement } from '../types/xml-types';
 import { partsOfMastersAndLayouts } from '../extensions/master-parts';
+import {
+  layoutsInOrder,
+  masterPart,
+  rememberInOrder,
+} from '../extensions/master-ids';
 
 export default class ModifyPresentationHelper {
   /**
@@ -107,17 +112,37 @@ export default class ModifyPresentationHelper {
         slide.setAttribute('id', String(currentId));
         currentId++;
 
+        const masterPath = PptPaths.slideMaster(masterId);
+        const firstId = currentId;
+        const known = layoutsInOrder(archive, masterPath, firstId);
+        if (known !== undefined) {
+          currentId += known;
+          return;
+        }
+        const part = masterPart(archive, masterPath);
         const slideMasterXml = await XmlHelper.getXmlFromArchive(
           archive,
-          PptPaths.slideMaster(masterId),
+          masterPath,
         );
 
         const slideLayouts =
           slideMasterXml.getElementsByTagName('p:sldLayoutId');
+        let changed = false;
         XmlHelper.modifyCollection(slideLayouts, (slideLayout: XmlElement) => {
+          changed ||= slideLayout.getAttribute('id') !== String(currentId);
           slideLayout.setAttribute('id', String(currentId));
           currentId++;
         });
+        if (!changed) {
+          await rememberInOrder(
+            archive,
+            masterPath,
+            part,
+            firstId,
+            currentId - firstId,
+            slideMasterXml,
+          );
+        }
       },
     );
   };

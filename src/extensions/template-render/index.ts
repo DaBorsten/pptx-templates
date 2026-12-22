@@ -169,7 +169,7 @@ async function buildDeck(
     await removeUnreachableParts(zip);
     // HIDE-SLIDE has been applied
     await stripHideSlideTagsInDeck(zip, renderOptions);
-    return await pack(zip);
+    return await pack(zip, loaded);
   } catch (error) {
     // Automizer wraps callback errors; the tag error is what users need
     if (error instanceof CallbackError && error.cause instanceof Error) {

@@ -4,8 +4,8 @@ import JSZip from 'jszip';
 import { crc32Table, packPptx } from './zip-pack';
 
 /** Packs a JSZip into a .pptx with Node's zlib (see ./zip-pack.ts). */
-export const generatePptx = (zip: JSZip): Promise<Buffer> =>
-  packPptx(zip, deflateRaw, crc32);
+export const generatePptx = (zip: JSZip, template?: JSZip): Promise<Buffer> =>
+  packPptx(zip, deflateRaw, crc32, template);
 
 export const deflateRawSupported = (): boolean => true;
 
