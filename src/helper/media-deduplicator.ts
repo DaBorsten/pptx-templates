@@ -2,6 +2,7 @@ import { Buffer } from 'buffer';
 import { sha1 } from '../platform';
 import IArchive, { ArchivedFile } from '../interfaces/iarchive';
 import { PptPaths } from './ppt-paths';
+import { partChecksum } from '../extensions/media-checksum';
 
 /**
  * PowerPoint stores each distinct media file once and lets any number of
@@ -51,16 +52,22 @@ export class MediaDeduplicator {
   /**
    * Find a media file with identical contents in the output archive.
    * @param content Contents of the media file about to be copied
+   * @param origin The part `content` was read from, if any
    * @returns Filename inside ppt/media, or undefined if it is a new file
    */
-  async find(content: Buffer): Promise<string | undefined> {
+  async find(
+    content: Buffer,
+    origin?: { archive: IArchive; file: string },
+  ): Promise<string | undefined> {
     await this.indexExistingFiles();
     const sameSize = this.unhashed.get(content.length);
     if (sameSize) {
       this.unhashed.delete(content.length);
       for (const mediaFile of sameSize) await this.hash(mediaFile, this.files);
     }
-    const checksum = MediaDeduplicator.checksum(content);
+    const checksum = origin
+      ? await partChecksum(origin.archive, origin.file, () => content)
+      : MediaDeduplicator.checksum(content);
     const found = this.files.get(checksum) ?? this.late.get(checksum);
     this.lookedUp = found
       ? undefined
@@ -85,11 +92,12 @@ export class MediaDeduplicator {
   ): Promise<void> {
     // hashed late: a part removed in between is no candidate any more
     if (!this.archive.fileExists(mediaFile.name)) return;
-    const content = (await this.archive.read(
+    const checksum = await partChecksum(
+      this.archive,
       mediaFile.name,
-      'nodebuffer',
-    )) as Buffer;
-    const checksum = MediaDeduplicator.checksum(content);
+      async () =>
+        (await this.archive.read(mediaFile.name, 'nodebuffer')) as Buffer,
+    );
     if (!into.has(checksum)) {
       into.set(checksum, mediaFile.relativePath);
     }

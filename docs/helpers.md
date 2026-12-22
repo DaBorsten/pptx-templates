@@ -229,8 +229,8 @@ Rules for hand-written callbacks:
 
 If a raw callback you wrote turns out to be generally useful, it is a good
 candidate for a new `modify.*` helper — see
-[AGENTS.md](https://github.com/DaBorsten/pptx-templates/blob/main/AGENTS.md) in
-the repository.
+[contributing/modify-helper.md](https://github.com/DaBorsten/pptx-templates/blob/main/contributing/modify-helper.md)
+in the repository.
 
 ### Worked example: shape outline (weight + color)
 

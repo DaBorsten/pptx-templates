@@ -154,6 +154,26 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 - `setTable` and the chart modifiers take time proportional to the data: a
   table of 800 rows takes 1 instead of 50 seconds, a chart with 800
   categories 0.4 instead of 14.
+- `renderDeck` in the browser, median in headless Chrome for a deck with
+  31 slides, 7 masters, charts and pictures, saved as PowerPoint saves it:
+  19.3 ms instead of 51.3 ms when the template is fetched or read again for
+  each render, 17.8 ms instead of 29.2 ms when the same buffer is passed
+  again, 47.7 ms instead of 50.5 ms for a template never rendered before.
+  Node gains up to a fifth.
+- A new buffer with the same bytes finds the template opened before, while
+  the buffer it was last rendered from is still in memory.
+- A part with the bytes of a compressed part of the template (a copied
+  chart, a slide without tags, a master written back unchanged) takes the
+  template's compressed bytes instead of a compression stream of its own.
+  The deck has the same parts with the same content; its size can differ by
+  a fraction of a percent.
+- Copies of template parts read before share their compressed bytes;
+  pictures of a kept template are hashed once; masters whose layout IDs are
+  in order are no longer parsed and written back on every render; the
+  relationships of template parts are read once.
+- Packing: unchanged parts are recognized by their text, CRC-32 takes
+  eight bytes at a time, byte comparisons avoid the copies of the `buffer`
+  package, and text set through JSZip no longer waits a macrotask per part.
 
 ## [0.6.1] - 2026-12-19
 

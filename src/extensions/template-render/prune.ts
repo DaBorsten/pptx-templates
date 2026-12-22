@@ -4,6 +4,20 @@ import { readDecoded, readText } from './zip-text';
 import { PptPaths } from '../../helper/ppt-paths';
 
 /**
+ * The relationships of a rels part loaded from the template, resolved from
+ * `part`: a kept template's layouts and masters bring the same ones to
+ * every render. A loaded part never changes, writing it makes a new object.
+ */
+const loadedRelations = new WeakMap<
+  object,
+  Map<string, { relation: Relationship; target: string | undefined }[]>
+>();
+
+const isLoadedPart = (file: JSZip.JSZipObject | undefined): boolean =>
+  (file as unknown as { _data?: { compressedContent?: unknown } })?._data
+    ?.compressedContent instanceof Uint8Array;
+
+/**
  * The cleanup of renderDeck: removes every part of the package that no
  * relationship reaches any more, starting from `_rels/.rels`. These are the
  * template's own slides (removeExistingSlides only drops them from the slide
@@ -16,6 +30,28 @@ import { PptPaths } from '../../helper/ppt-paths';
  * relationship behind).
  */
 export const removeUnreachableParts = async (zip: JSZip): Promise<void> => {
+  const relsOf = memo(relsPathOf);
+  const resolveTarget = memo(targetOf);
+  const relationsOf = async (part: string, relsPath: string) => {
+    const file = zip.files[relsPath];
+    const loaded = isLoadedPart(file);
+    const known = loaded ? loadedRelations.get(file)?.get(part) : undefined;
+    if (known) return known;
+    const result = parseRelationships(await readDecoded(zip, relsPath)).map(
+      (relation) => ({
+        relation,
+        target: relation.external
+          ? undefined
+          : resolveTarget(part, relation.target),
+      }),
+    );
+    if (loaded) {
+      const byPart = loadedRelations.get(file) ?? new Map();
+      byPart.set(part, result);
+      loadedRelations.set(file, byPart);
+    }
+    return result;
+  };
   const files = new PartNames(
     Object.keys(zip.files).filter((name) => !zip.files[name].dir),
   );
@@ -27,15 +63,18 @@ export const removeUnreachableParts = async (zip: JSZip): Promise<void> => {
     const relsPath = files.find(relsOf(part));
     if (!relsPath) continue;
     reachable.add(relsPath);
-    const relations = parseRelationships(await readDecoded(zip, relsPath));
+    const relations = await relationsOf(part, relsPath);
     // the picture ids the part uses, read only if it relates to pictures
     let used: Set<string> | undefined;
-    for (const relation of relations) {
+    for (const { relation, target: resolved } of relations) {
       if (relation.external) continue;
-      const target = files.find(resolveTarget(part, relation.target));
+      const target = files.find(resolved);
       if (!target || reachable.has(target)) continue;
       if (relation.image && part) {
-        used ??= usedIds(await readDecoded(zip, part), relations);
+        used ??= usedIds(
+          await readDecoded(zip, part),
+          relations.map((r) => r.relation),
+        );
         if (!used.has(relation.id)) continue;
       }
       reachable.add(target);
@@ -97,6 +136,8 @@ export const retargetSlideLinks = async (
   template: JSZip,
   sources: number[],
 ): Promise<void> => {
+  const relsOf = memo(relsPathOf);
+  const resolveTarget = memo(targetOf);
   const presentation = 'ppt/presentation.xml';
   const presRels = parseRelationships(
     (await readText(zip, relsOf(presentation))) ?? '',
@@ -240,14 +281,33 @@ const parseRelationships = (xml: string): Relationship[] =>
     image: /\/image$/.test(attribute(tag, 'Type') ?? ''),
   }));
 
+/**
+ * `fn` with its results kept: a deck resolves the same few targets from
+ * the same parts hundreds of times, and `path-browserify` takes its time.
+ */
+const memo = <R>(
+  fn: (part: string, target?: string) => R,
+): ((part: string, target?: string) => R) => {
+  // by part, then by target: no separator a name could contain
+  const known = new Map<string, Map<string | undefined, R>>();
+  return (part, target) => {
+    let byTarget = known.get(part);
+    if (!byTarget) known.set(part, (byTarget = new Map()));
+    if (byTarget.has(target)) return byTarget.get(target) as R;
+    const result = fn(part, target);
+    byTarget.set(target, result);
+    return result;
+  };
+};
+
 /** `ppt/slides/slide1.xml` → `ppt/slides/_rels/slide1.xml.rels`. */
-const relsOf = (part: string): string =>
+const relsPathOf = (part: string): string =>
   part
     ? posix.join(posix.dirname(part), '_rels', `${posix.basename(part)}.rels`)
     : '_rels/.rels';
 
 /** The part a relationship of `source` points at, as a zip path. */
-const resolveTarget = (source: string, target: string): string | undefined => {
+const targetOf = (source: string, target: string): string | undefined => {
   if (!target) return undefined;
   let path = target.split('#')[0];
   try {

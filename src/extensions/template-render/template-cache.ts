@@ -3,7 +3,8 @@ import { XmlParseCache } from '../../helper/xml-parse-cache';
 import { keepReads } from '../../helper/archive/jszip-fast-read';
 import { assertZipLimits, Limits, loadZip, xmlSizeOf } from '../limits';
 import type JSZip from 'jszip';
-import { packPptx } from './zip-pack';
+import { packPptx, type PackCache, type Packed } from './zip-pack';
+import { bytesEqual } from '../bytes';
 import {
   crc32,
   deflateRawSupported,
@@ -30,6 +31,20 @@ const templates = new WeakMap<ArrayBufferLike, CachedTemplate>();
 const files = new Map<string, CachedTemplate>();
 
 /**
+ * Templates given as bytes, by their size and the CRC of their end (the
+ * zip's directory), so that a new buffer with the same bytes (a template
+ * fetched or read again for each render) finds the template opened
+ * before; the bytes are compared in full. Weakly: a template here is kept
+ * by the buffers it was rendered from (`templates`).
+ */
+const byContent = new Map<string, WeakRef<CachedTemplate>>();
+
+// The directory's last entries and its end record tell templates apart;
+// the comparison of all bytes decides.
+const contentKey = (content: Buffer): string =>
+  `${content.length}:${crc32(content.subarray(Math.max(0, content.length - 4096)))}`;
+
+/**
  * Unpacked XML all kept templates have together. A small zip can inflate to
  * the 64 MB `limits` allow, and a parsed part takes about 25 times its size,
  * up to 80 times if it consists of tiny tags.
@@ -39,44 +54,87 @@ const MAX_KEPT_XML = 4 * 1024 ** 2;
 /** Templates kept, by path and by buffer together. */
 const MAX_TEMPLATES = 16;
 
-type Key = string | WeakRef<ArrayBufferLike>;
+/** A path, or the buffers of one template, newest first. */
+type Key = string | WeakRef<ArrayBufferLike>[];
 
 /**
  * What both maps hold, the last used one at the end. Buffers weakly: a
- * template is gone with its buffer.
+ * template is gone with its last buffer.
  */
 let recent: { key: Key; xmlSize: number }[] = [];
 
+/** Forgets content keys of `template`, and of templates gone already. */
+const unlink = (template?: CachedTemplate): void => {
+  for (const [key, ref] of byContent) {
+    const known = ref.deref();
+    if (!known || known === template) byContent.delete(key);
+  }
+};
+
 const drop = (key: Key): void => {
-  if (typeof key === 'string') files.delete(key);
-  else if (key.deref()) templates.delete(key.deref());
+  if (typeof key === 'string') {
+    files.delete(key);
+    return;
+  }
+  for (const ref of key) {
+    const buffer = ref.deref();
+    if (!buffer) continue;
+    unlink(templates.get(buffer));
+    templates.delete(buffer);
+  }
 };
 
 /** Drops a template its trust check rejected. */
-export const forgetTemplate = (content: Buffer, file?: string): void => {
-  if (file === undefined) templates.delete(content.buffer);
-  else files.delete(file);
-  recent = recent.filter(({ key }) =>
-    typeof key === 'string'
-      ? key !== file
-      : key.deref() && (file !== undefined || key.deref() !== content.buffer),
-  );
+export const forgetTemplate = (
+  content: Buffer,
+  file?: string,
+  key = file === undefined ? contentKey(content) : undefined,
+): void => {
+  if (file === undefined) {
+    const template = templates.get(content.buffer);
+    templates.delete(content.buffer);
+    if (!template || byContent.get(key)?.deref() === template) {
+      byContent.delete(key);
+    }
+  } else files.delete(file);
+  recent = recent.filter((entry) => {
+    if (typeof entry.key === 'string') return entry.key !== file;
+    entry.key = entry.key.filter((ref) => {
+      const buffer = ref.deref();
+      return buffer && (file !== undefined || buffer !== content.buffer);
+    });
+    return entry.key.length > 0;
+  });
 };
 
 const keep = (
   template: CachedTemplate,
   content: Buffer,
   file: string | undefined,
+  key: string | undefined,
 ): void => {
-  forgetTemplate(content, file);
+  forgetTemplate(content, file, key);
   if (template.xmlSize > MAX_KEPT_XML) return;
+  const { xmlSize } = template;
   if (file === undefined) {
+    // one entry per template: earlier buffers still in use keep it as well
+    const index = recent.findIndex(
+      ({ key }) =>
+        typeof key !== 'string' &&
+        key.some((ref) => templates.get(ref.deref()) === template),
+    );
+    const buffers =
+      index < 0
+        ? []
+        : (recent.splice(index, 1)[0].key as WeakRef<ArrayBufferLike>[]);
     templates.set(content.buffer, template);
+    unlink();
+    byContent.set(key, new WeakRef(template));
+    recent.push({ key: [new WeakRef(content.buffer), ...buffers], xmlSize });
   } else {
     files.set(file, template);
+    recent.push({ key: file, xmlSize });
   }
-  const { xmlSize } = template;
-  recent.push({ key: file ?? new WeakRef(content.buffer), xmlSize });
   let xml = 0;
   let first = recent.length;
   while (
@@ -89,42 +147,57 @@ const keep = (
   recent.splice(0, first).forEach(({ key }) => drop(key));
 };
 
-type Parts = Map<string, { bytes: Buffer; compressed: Buffer }>;
+type Kept = Packed & { content: Buffer | string };
+
+const sameContent = (a: Buffer | string, b: Buffer | string): boolean =>
+  typeof a === 'string' || typeof b === 'string' ? a === b : bytesEqual(a, b);
 
 // Reuse compression only after rendering and comparing the exact bytes.
 // Each render builds its own map, publishing it only on success. A racing
 // render can affect the hit rate but cannot change another deck's output.
 const packer = (): typeof generatePptx => {
-  let previous: Parts = new Map();
-  return async (zip) => {
+  let previous = new Map<string, Kept>();
+  return async (zip, template) => {
     const last = previous;
-    const next: Parts = new Map();
+    const next = new Map<string, Kept>();
     let remaining = 1024 * 1024;
     let slots = 512;
-    const result = await packPptx(
-      zip,
-      async (bytes, name) => {
-        if (
-          !/\.(xml|rels)$/i.test(name) ||
-          bytes.length > remaining ||
-          !slots
-        ) {
-          return deflateRaw(bytes);
-        }
-        slots--;
-        remaining -= bytes.length;
+    const carry = (name: string, entry: Kept): void => {
+      if (entry.content.length > remaining || !slots) return;
+      slots--;
+      remaining -= entry.content.length;
+      next.set(name, entry);
+    };
+    // not only XML: chart copies bring embedded workbooks, which
+    // PowerPoint stores and the output deflates
+    const cache: PackCache = {
+      get(name, content) {
         const known = last.get(name);
-        const entry = known?.bytes.equals(bytes)
-          ? known
-          : { bytes: Buffer.from(bytes), compressed: await deflateRaw(bytes) };
-        next.set(name, entry);
-        return entry.compressed;
+        if (!known || !sameContent(known.content, content)) return undefined;
+        carry(name, known);
+        return { crc: known.crc, size: known.size, data: known.data };
       },
-      crc32,
-    );
+      set(name, content, packed) {
+        if (content.length > remaining || !slots) return;
+        // bytes may be a view of a buffer someone else changes later
+        const own =
+          typeof content === 'string' ? content : Buffer.from(content);
+        carry(name, { ...packed, content: own });
+      },
+    };
+    const result = await packPptx(zip, deflateRaw, crc32, template, cache);
     previous = next;
     return result;
   };
+};
+
+/** A template opened from another buffer with the same bytes. */
+const sameBytes = (
+  content: Buffer,
+  key: string,
+): CachedTemplate | undefined => {
+  const template = byContent.get(key)?.deref();
+  return template && bytesEqual(template.bytes, content) ? template : undefined;
 };
 
 export const cachedTemplate = async (
@@ -135,16 +208,23 @@ export const cachedTemplate = async (
 ): Promise<CachedTemplate | undefined> => {
   // Avoid retaining a second copy of large media-heavy presentations.
   if (content.length > 16 * 1024 ** 2) return undefined;
-  const cached =
+  const known =
     file === undefined ? templates.get(content.buffer) : files.get(file);
-  if (cached && cached.bytes.equals(content)) {
+  const key = file === undefined ? contentKey(content) : undefined;
+  const cached =
+    known && bytesEqual(known.bytes, content)
+      ? known
+      : key === undefined
+        ? undefined
+        : sameBytes(content, key);
+  if (cached) {
     await assertZipLimits(cached.zip, limits);
     // Rendered parts are parsed as well: a server that renders for weeks
     // must not fill the cache with them.
     if (cached.parseCache.keptChars > 2 * cached.xmlSize) {
       cached.parseCache = new XmlParseCache();
     }
-    keep(cached, content, file);
+    keep(cached, content, file, key);
     return cached;
   }
   // a file's bytes are ours already
@@ -176,6 +256,6 @@ export const cachedTemplate = async (
     },
     pack: deflateRawSupported() ? packer() : generatePptx,
   };
-  keep(template, content, file);
+  keep(template, content, file, key);
   return template;
 };
