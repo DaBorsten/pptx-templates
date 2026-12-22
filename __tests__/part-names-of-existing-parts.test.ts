@@ -1,6 +1,7 @@
 import Automizer from '../src/automizer';
 import JSZip from 'jszip';
 import fs from 'fs';
+import { oleFrame, olePackage, previewPng } from './helpers/ole-object';
 
 /**
  * New charts, images, diagrams and OLE objects are named after a counter
@@ -129,7 +130,8 @@ test('OLE objects of two slides are embedded as two parts', async () => {
     fs.readFileSync(`${templateDir}/threeSlidePres.pptx`),
   );
   for (const n of [1, 2]) {
-    zip.file(`ppt/embeddings/oleObject${n}.bin`, `payload of slide ${n}`);
+    zip.file(`ppt/embeddings/oleObject${n}.bin`, olePackage(`payload of slide ${n}`));
+    zip.file('ppt/media/preview.png', await previewPng());
     const contentTypes = await zip.file('[Content_Types].xml').async('string');
     zip.file(
       '[Content_Types].xml',
@@ -143,7 +145,8 @@ test('OLE objects of two slides are embedded as two parts', async () => {
       rels,
       (await zip.file(rels).async('string')).replace(
         '</Relationships>',
-        `<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="../embeddings/oleObject${n}.bin"/></Relationships>`,
+        `<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="../embeddings/oleObject${n}.bin"/>` +
+          `<Relationship Id="rId91" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/preview.png"/></Relationships>`,
       ),
     );
     const slide = `ppt/slides/slide${n}.xml`;
@@ -151,10 +154,7 @@ test('OLE objects of two slides are embedded as two parts', async () => {
       slide,
       (await zip.file(slide).async('string')).replace(
         '</p:spTree>',
-        '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="90" name="Object"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>' +
-          '<p:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></p:xfrm>' +
-          '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">' +
-          '<p:oleObj progId="Package" r:id="rId90"><p:embed/></p:oleObj></a:graphicData></a:graphic></p:graphicFrame></p:spTree>',
+        `${oleFrame({ id: 90, name: 'Object', progId: 'Package', rId: 'rId90', previewRId: 'rId91' })}</p:spTree>`,
       ),
     );
   }
@@ -177,7 +177,9 @@ test('OLE objects of two slides are embedded as two parts', async () => {
     );
     if (target) {
       payloads.push(
-        await output.file(`ppt/embeddings/${target[1]}`).async('string'),
+        (
+          await output.file(`ppt/embeddings/${target[1]}`).async('string')
+        ).match(/payload of slide \d/)[0],
       );
     }
   }

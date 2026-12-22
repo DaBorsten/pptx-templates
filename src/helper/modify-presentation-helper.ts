@@ -169,16 +169,46 @@ export default class ModifyPresentationHelper {
     i: number,
     archive: IArchive,
   ): Promise<void> {
+    const contentTypes = await XmlHelper.getXmlFromArchive(
+      archive,
+      PptPaths.contentTypes,
+    );
+    const missing = new Set<string>();
+    for (const override of Array.from(
+      contentTypes.getElementsByTagName('Override'),
+    )) {
+      const part = override.getAttribute('PartName').substring(1);
+      if (
+        !FileHelper.fileExistsInArchive(archive, part) &&
+        !(await ModifyPresentationHelper.existsInOtherCase(archive, part))
+      ) {
+        missing.add(part);
+      }
+    }
     await XmlHelper.removeIf({
       archive,
-      file: `[Content_Types].xml`,
+      file: PptPaths.contentTypes,
       tag: 'Override',
-      clause: (xml: XmlDocument, element: XmlElement) => {
-        const filename = element.getAttribute('PartName').substring(1);
-        const exists = FileHelper.fileExistsInArchive(archive, filename);
-        return exists ? false : true;
-      },
+      clause: (xml: XmlDocument, element: XmlElement) =>
+        missing.has(element.getAttribute('PartName').substring(1)),
     });
+  }
+
+  /** OPC ignores the case of part names, the archive does not. */
+  private static async existsInOtherCase(
+    archive: IArchive,
+    part: string,
+  ): Promise<boolean> {
+    const slash = part.lastIndexOf('/');
+    const dir = part.slice(0, slash);
+    const name = part.slice(slash + 1).toLowerCase();
+    // a folder can only be listed by its real name
+    const known = Object.values(PptPaths).find(
+      (path) =>
+        typeof path === 'string' && path.toLowerCase() === dir.toLowerCase(),
+    ) as string | undefined;
+    const files = await archive.folder(known ?? dir);
+    return files.some((file) => file.relativePath.toLowerCase() === name);
   }
 
   static async removedUnusedImages(
@@ -193,14 +223,15 @@ export default class ModifyPresentationHelper {
       const info = FileHelper.getFileInfo(file.name);
       return (
         extensions.includes(info.extension.toLowerCase()) &&
-        !usedMedia.has(PptPaths.media(info.base))
+        !usedMedia.has(PptPaths.media(info.base).toLowerCase())
       );
     });
   }
 
   /**
    * The media files an element of any part in the package refers to, no
-   * matter whether the part was copied or belongs to the root template.
+   * matter whether the part was copied or belongs to the root template; in
+   * lower case, as OPC ignores the case of part names.
    */
   private static async getUsedMedia(archive: IArchive): Promise<Set<string>> {
     const contentTypes = await XmlHelper.getXmlFromArchive(
@@ -229,8 +260,9 @@ export default class ModifyPresentationHelper {
             part.slice(0, part.lastIndexOf('/') + 1),
             relationship.getAttribute('Target'),
           );
-          if (file.startsWith(PptPaths.mediaDir + '/')) {
-            media.push({ id: relationship.getAttribute('Id'), file });
+          const name = file.toLowerCase();
+          if (name.startsWith(PptPaths.mediaDir + '/')) {
+            media.push({ id: relationship.getAttribute('Id'), file: name });
           } else {
             // a part without an Override, such as a .vml drawing
             parts.add(file);

@@ -150,13 +150,6 @@ const TEXT_SEARCH = new Set<unknown>([
   String.prototype.replaceAll,
 ]);
 
-/** Read the whole list and charge no output for it. */
-const LIST_SEARCH = new Set<unknown>([
-  Array.prototype.includes,
-  Array.prototype.indexOf,
-  Array.prototype.lastIndexOf,
-]);
-
 /** Write out lists inside the list. */
 const LIST_EXPANSION = new Set<unknown>([
   Array.prototype.flat,
@@ -166,12 +159,32 @@ const LIST_EXPANSION = new Set<unknown>([
   Array.prototype.concat,
 ]);
 
-const LIST_METHODS = new Set<unknown>(
-  Object.getOwnPropertyNames(Array.prototype)
+const methodsOf = (prototype: object, names?: string[]) =>
+  (names ?? Object.getOwnPropertyNames(prototype))
     .filter((key) => key !== 'constructor')
-    .map((key) => (Array.prototype as unknown as Record<string, unknown>)[key])
-    .filter((value) => typeof value === 'function'),
-);
+    .map((key) => (prototype as Record<string, unknown>)[key])
+    .filter((value) => typeof value === 'function');
+
+const LIST_METHODS = new Set<unknown>(methodsOf(Array.prototype));
+
+const TEXT_METHODS = new Set<unknown>(methodsOf(String.prototype));
+
+/**
+ * Methods that do not go through the whole list or text they are called on;
+ * what `slice` and `substring` return is charged as output.
+ */
+const DIRECT_ACCESS = new Set<unknown>([
+  ...methodsOf(Array.prototype, ['at', 'pop', 'push', 'slice']),
+  ...methodsOf(String.prototype, [
+    'at',
+    'charAt',
+    'charCodeAt',
+    'codePointAt',
+    'slice',
+    'substr',
+    'substring',
+  ]),
+]);
 
 /** Checked by checkCall; wrapped when read as a value (a native callback). */
 const GUARDED_CALLS = new Set<unknown>([
@@ -237,6 +250,12 @@ export const expandedSize = (
   }
   known.set(value, size);
   return size;
+};
+
+/** Characters or items a native call can go through in `value`. */
+const readSize = (value: unknown): number => {
+  if (typeof value === 'string' || Array.isArray(value)) return value.length;
+  return ArrayBuffer.isView(value) ? value.byteLength : 0;
 };
 
 /** Functions written in a template. */
@@ -966,7 +985,7 @@ export class TemplateExpression {
       case 'unary': {
         const arg = evaluate(node.arg) as number;
         if (node.op === '!') return !arg;
-        this.checkExpansion(arg);
+        this.checkOperand(arg);
         return node.op === '-' ? -arg : +arg;
       }
       case 'cond':
@@ -1021,8 +1040,13 @@ export class TemplateExpression {
     if (node.op === '??') return left ?? evaluate(node.right);
     const right = evaluate(node.right) as number;
     if (node.op !== '===' && node.op !== '!==') {
-      this.checkExpansion(left);
-      this.checkExpansion(right);
+      this.checkOperand(left);
+      this.checkOperand(right);
+    } else if (typeof left === 'string' && typeof right === 'string') {
+      this.spend(
+        Math.min((left as string).length, (right as string).length) /
+          READS_PER_STEP,
+      );
     }
     switch (node.op) {
       case '===':
@@ -1079,6 +1103,17 @@ export class TemplateExpression {
         'Reflection (getPrototypeOf, property descriptors, Reflect) is not allowed',
       );
     }
+    // Lists are gone through below, and a native callee reads all it gets,
+    // whatever it returns and whoever it calls back.
+    const isNative = !templateFunctions.has(fn as object);
+    for (const arg of args) {
+      if (isNative || typeof arg !== 'string') {
+        this.spend(readSize(arg) / READS_PER_STEP);
+      }
+    }
+    if (isNative && !DIRECT_ACCESS.has(fn)) {
+      this.spend(readSize(thisArg) / READS_PER_STEP);
+    }
     // a native callee would call these itself (`list.map(F.call, F)`)
     for (const arg of args) this.checkResult(arg);
     if (
@@ -1104,16 +1139,15 @@ export class TemplateExpression {
       if (!Array.isArray(thisArg) && !ArrayBuffer.isView(thisArg)) {
         this.fail('A list method on something that is not a list');
       }
-      if (LIST_SEARCH.has(fn)) {
-        this.spend((thisArg as unknown[]).length / READS_PER_STEP);
-      }
       if (LIST_EXPANSION.has(fn)) this.checkExpansion([thisArg, ...args]);
       else args.forEach((arg) => this.checkExpansion(arg));
-    } else if (typeof thisArg !== 'object' && typeof thisArg !== 'function') {
-      // a method of a string or number turns lists into text
-      if (thisArg !== undefined) {
-        args.forEach((arg) => this.checkExpansion(arg));
-      }
+    } else if (
+      TEXT_METHODS.has(fn) ||
+      !['object', 'function', 'undefined'].includes(typeof thisArg)
+    ) {
+      // a method of a string or number turns lists into text, a text method
+      // also the object it is called on (`list.every(''.concat, [])`)
+      [thisArg, ...args].forEach((value) => this.checkExpansion(value));
     }
     const pads =
       fn === String.prototype.padStart || fn === String.prototype.padEnd;
@@ -1158,6 +1192,12 @@ export class TemplateExpression {
       this.fail(`More than ${MAX_OUTPUT} characters or list items produced`);
     }
     this.spend(size / READS_PER_STEP);
+  }
+
+  /** Before an operator that reads text, or turns a list into text. */
+  private checkOperand(value: unknown): void {
+    if (typeof value === 'string') this.spend(value.length / READS_PER_STEP);
+    else this.checkExpansion(value);
   }
 
   /**
@@ -1248,7 +1288,13 @@ export class TemplateExpression {
     // Passed to a native callback (`list.map(''.match, text)`), these would
     // run without checkCall; the wrapper checks every call.
     // A direct member call already checks and charges the result once.
-    if (!directCall && GUARDED_CALLS.has(value)) {
+    if (
+      !directCall &&
+      typeof value === 'function' &&
+      (GUARDED_CALLS.has(value) ||
+        TEXT_METHODS.has(value) ||
+        ArrayBuffer.isView(object))
+    ) {
       const fn = value as (...args: unknown[]) => unknown;
       // eslint-disable-next-line @typescript-eslint/no-this-alias
       const self = this;

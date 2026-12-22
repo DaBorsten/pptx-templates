@@ -1,5 +1,6 @@
 import Automizer from '../src/automizer';
 import { expectXml } from './helpers/expect-xml';
+import { oleFrame, previewPng } from './helpers/ole-object';
 import JSZip from 'jszip';
 import fs from 'fs';
 
@@ -19,6 +20,7 @@ const slideWithLinkedFiles = async (): Promise<Buffer> => {
     fs.readFileSync(`${templateDir}/threeSlidePres.pptx`),
   );
 
+  zip.file('ppt/media/preview.png', await previewPng());
   const rels = 'ppt/slides/_rels/slide1.xml.rels';
   zip.file(
     rels,
@@ -26,6 +28,7 @@ const slideWithLinkedFiles = async (): Promise<Buffer> => {
       '</Relationships>',
       `<Relationship Id="rId90" Type="${REL}/image" Target="file:///C:/linked/logo.png" TargetMode="External"/>` +
         `<Relationship Id="rId91" Type="${REL}/oleObject" Target="file:///C:/linked/data.xlsx" TargetMode="External"/>` +
+        `<Relationship Id="rId92" Type="${REL}/image" Target="../media/preview.png"/>` +
         '</Relationships>',
     ),
   );
@@ -38,10 +41,15 @@ const slideWithLinkedFiles = async (): Promise<Buffer> => {
       '<p:pic><p:nvPicPr><p:cNvPr id="90" name="Linked picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>' +
         '<p:blipFill><a:blip r:link="rId90"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
         '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>' +
-        '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="91" name="Linked object"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>' +
-        '<p:xfrm><a:off x="914400" y="0"/><a:ext cx="914400" cy="914400"/></p:xfrm>' +
-        '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">' +
-        '<p:oleObj progId="Excel.Sheet.12" r:id="rId91"><p:link updateAutomatic="1"/></p:oleObj></a:graphicData></a:graphic></p:graphicFrame>' +
+        oleFrame({
+          id: 91,
+          name: 'Linked object',
+          progId: 'Excel.Sheet.12',
+          rId: 'rId91',
+          previewRId: 'rId92',
+          x: 914400,
+          link: '<p:link updateAutomatic="1"/>',
+        }) +
         '</p:spTree>',
     ),
   );
@@ -59,7 +67,8 @@ test('append a slide with a linked picture and a linked OLE object', async () =>
     .write(`add-slide-with-linked-files.test.pptx`);
 
   expect(result.slides).toBe(2);
-  expect(result.images).toBe(0);
+  // only the preview of the linked object
+  expect(result.images).toBe(1);
 
   // The links are kept as they are; there is nothing to copy.
   const rels = await expectXml(

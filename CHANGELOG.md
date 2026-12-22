@@ -14,6 +14,9 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
   now run on such charts, with `undefined` as workbook.
 - `addSlide()` leaves out modern (threaded) comments, tags and custom XML
   data, whose parts were never copied.
+- **Breaking for TypeScript with `strictNullChecks`:** a cell of the exported
+  type `WorkbookData` is `string | number | null`. `read.readWorkbookData`
+  returns `null` for an empty cell; check for it before using a value.
 - A template tag or expression has at most 10,000 characters.
 - SVG pictures count towards `limits.xmlPartSize` and `limits.xmlTotalSize`.
 
@@ -22,7 +25,8 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 - The XML limits and `untrustedTemplate` also cover XML parts with another
   name. A layout or notes part called `layout2.dat` or `.png` skipped the size
   limits and the checks for actions and DTDs; 128 KB of template could exhaust
-  the memory.
+  the memory. Crafted compression that splits the byte order mark does not hide
+  such a part.
 - A zip's directory is checked before the zip is loaded: number of entries,
   length of all names (16 MB), entries that share a header. 3 MB of zip could
   exhaust the memory, whatever the `limits`.
@@ -41,7 +45,10 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 - Lists that contain each other many times (`a = [a, a]`) are refused before
   they are flattened or turned into text, and `includes`, `indexOf`, `split`,
   `replace` and similar calls count by the size of what they search. A tag of
-  a few hundred characters could block the process or take gigabytes.
+  a few hundred characters could block the process or take gigabytes. So do
+  all built-in functions and operators that read a long list, text or buffer
+  (`list.findIndex(''.endsWith, 'x')`, `text.trim()`, `+text`); they read it
+  for free.
 - `limits.evaluationOutput` counts what is written to the slides: stored
   values inserted repeatedly, and the text and elements a loop repeats.
 - List methods in expressions work on lists only.
@@ -54,11 +61,14 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
   given several numbers; it and `sortSlides()` no longer change the array
   passed in.
 - `cleanup: true` deleted pictures still used by root slides, SmartArt and
-  themes.
+  themes, and pictures whose relationship writes their name in another case.
 - `addSlide()` copies audio, video, their media parts, HD photos and classic
   comments with their authors. These relationships dangled or pointed at a
   root part of the same name. `assertRelatedContents` no longer mistakes such
   a part for the copy.
+- `addSlide()` and `addElement()` of a group copy ink drawings; their
+  relationship dangled.
+- Imported layouts leave out relationships to custom XML that is not copied.
 - `addElement()` of a group brings all its pictures, videos, charts, diagrams
   and links; `modifyElement()` of a group keeps all its charts.
 - `addElement()` of an OLE object with a preview picture throws the documented

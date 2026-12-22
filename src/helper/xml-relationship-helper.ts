@@ -231,8 +231,13 @@ export class XmlRelationshipHelper {
       const isElementRelationship = ELEMENT_RELATIONSHIPS.includes(type);
       // With the target of the source, a part of this name in the output is
       // another one, of the root template or of another source.
+      // A copied ink part can have the name it has in the source, too.
+      const isInk =
+        type === 'customXml' && targetPath.startsWith(PptPaths.inkDir + '/');
       const isUnchanged =
-        !isElementRelationship && sourceTargets.get(id) === targetFile;
+        !isElementRelationship &&
+        !isInk &&
+        sourceTargets.get(id) === targetFile;
 
       if (
         (!isUnchanged && this.archive.fileExists(targetPath)) ||

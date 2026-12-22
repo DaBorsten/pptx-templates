@@ -107,6 +107,86 @@ describe('native calls are charged for their work', () => {
     ).toThrow(/evaluation steps/);
   });
 
+  test.each([
+    `l.findIndex(''.endsWith, 'x')`,
+    // charged for the whole list, also if they stop early (a fast test)
+    'l.find(isFinite)',
+    'l.some(isFinite)',
+    'l.every(isNaN)',
+    'l.reduceRight(isNaN, 1)',
+  ])('a list read by a native callback: %s', (call) => {
+    const l = Array.from({ length: 1_000_000 }, () => '1');
+    const calls = Array.from({ length: 300 }, (_, i) => i);
+    expect(() => 
+      evaluate(`calls.map(i => ${call})`, { l, calls, isFinite, isNaN }),
+    ).toThrow(/evaluation steps/);
+  });
+
+  // the callback gets the list as its third argument and writes it out
+  test('a list written out by a native callback', () => {
+    const l = Array.from({ length: 30_000 }, () => '1');
+    expect(() => evaluate(`l.every(''.concat, 'x')`, { l })).toThrow(
+      /More than \d+ (characters|evaluation steps)/,
+    );
+  });
+
+  // 300 calls read more than the budget, whichever way they do it
+  test.each([
+    'l.values().next()',
+    'l.keys().next()',
+    '(x => 1)(l)',
+    'isNaN(l) && 1',
+    'buf.every(isFinite)',
+    'buf.findIndex(isNaN)',
+    's.trim()',
+    '+s',
+    `s == '1'`,
+    's === t',
+    's.startsWith(t)',
+    'isFinite(s)',
+  ])('every way to read a large value: %s', (call) => {
+    const l = Array.from({ length: 1_000_000 }, () => 1);
+    const [s, t] = [' '.repeat(1_000_000), ' '.repeat(1_000_000)];
+    const buf = Buffer.alloc(1_000_000);
+    const calls = Array.from({ length: 300 }, (_, i) => i);
+    const data = { l, s, t, buf, calls, isFinite, isNaN };
+    expect(() => evaluate(`calls.map(i => ${call})`, data)).toThrow(
+      /evaluation steps|characters or list items/,
+    );
+  });
+
+  test.each([
+    `(a => a.every(''.concat, []))(${nested(25)})`,
+    `(a => ({ c: ''.startsWith }).c(a))(${nested(25)})`,
+    `(a => [1].map(''.trim, a))(${nested(25)})`,
+  ])('lists inside lists, whatever a text method is called on: %#', (source) => {
+    const start = Date.now();
+    expect(() => evaluate(source)).toThrow(/characters or list items/);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  test('reading single characters of a long text stays cheap', () => {
+    const s = 'x'.repeat(1_000_000);
+    const calls = Array.from({ length: 1000 }, (_, i) => i);
+    expect(
+      evaluate(`calls.map(i => s.charAt(i) + s.slice(i, i + 1)).join('').length`, {
+        s,
+        calls,
+      }),
+    ).toBe(2000);
+  });
+
+  test('reading single items of a long list stays cheap', () => {
+    const l = Array.from({ length: 1_000_000 }, () => '1');
+    const calls = Array.from({ length: 1000 }, (_, i) => i);
+    expect(
+      evaluate('calls.map(i => l.at(i) + l.slice(i, i + 1)).length', {
+        l,
+        calls,
+      }),
+    ).toBe(1000);
+  });
+
   test('a list method needs a list, not an object with a length', () => {
     expect(() =>
       evaluate('({ find: [].indexOf, length: 1e6 }).find(1)'),

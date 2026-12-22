@@ -24,7 +24,9 @@ import {
   ShapeModificationCallback,
   Target,
 } from '../types/types';
+import { XmlElement } from '../types/xml-types';
 import type HasShapes from './has-shapes';
+import { copyInkOfElement, hasInk } from './ink-copier';
 import { Shape } from './shape';
 
 /**
@@ -172,6 +174,21 @@ export class ElementImporter {
    */
   private async copyNestedContent(info: ImportedElement): Promise<void> {
     const { targetTemplate, targetNumber, targetType } = this.host;
+    if (
+      info.mode === 'append' &&
+      info.sourceArchive !== targetTemplate.archive &&
+      hasInk(info.sourceElement)
+    ) {
+      // in a group of any type: ink need not have a fallback picture
+      info.sourceElement = info.sourceElement.cloneNode(true) as XmlElement;
+      await copyInkOfElement(
+        info.sourceElement,
+        info.sourceArchive,
+        info.sourcePath,
+        targetTemplate,
+        PptPaths.partRels(targetType, targetNumber),
+      );
+    }
     if (
       info.mode === 'remove' ||
       info.sourceArchive === targetTemplate.archive ||

@@ -17,7 +17,7 @@ A chart without an embedded workbook (linked data), or with a binary one (`.xlsb
 
 ## Comments, tags and custom data
 
-`addSlide()` copies classic comments with their authors. Modern (threaded) comments, tags and custom XML data of a slide are not copied.
+`addSlide()` copies classic comments with their authors. Modern (threaded) comments, tags and custom XML data of a slide are not copied. Ink drawings are.
 
 ## Animations
 

@@ -109,7 +109,8 @@ export const readPrefix = async (
     prefix = zlib.inflateRawSync(content.subarray(0, input), {
       finishFlush: zlib.constants.Z_SYNC_FLUSH,
     });
-    if (prefix.length) break;
+    // a single byte of a picture can look like half a byte order mark
+    if (prefix.length >= 4) break;
   }
   return prefix;
 };

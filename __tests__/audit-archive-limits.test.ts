@@ -2,6 +2,7 @@ import { Buffer } from 'buffer';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import JSZip from 'jszip';
 import Automizer, {
   checkTemplate,
@@ -72,6 +73,80 @@ test('empty deflate blocks do not hide XML from the limits', async () => {
   await expect(renderDeck(pptx, {}, { limits })).rejects.toThrow(
     /bytes of XML, more than/,
   );
+});
+
+// Deflate hands out as many bytes as the first block has: a part of a BOM or
+// of a UTF-16 character must not pass as "no XML".
+describe.each([
+  ['Node', nodeRead.readPrefix],
+  ['the browser', browserRead.readPrefix],
+])('XML behind a split start (%s)', (_, readPrefix) => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each([
+    ['UTF-8 BOM, 1 byte', '\ufeff', 'utf-8', 1],
+    ['UTF-8 BOM, 2 bytes', '\ufeff', 'utf-8', 2],
+    ['UTF-16 LE BOM', '\ufeff', 'utf-16le', 1],
+    ['UTF-16 LE BOM and half a space', '\ufeff ', 'utf-16le', 3],
+    ['UTF-16 BE BOM', '\ufeff', 'utf-16be', 1],
+    ['UTF-16 BE BOM and half a space', '\ufeff ', 'utf-16be', 3],
+    ['half a UTF-16 BE space', ' ', 'utf-16be', 1],
+  ])('%s', async (_name, start, encoding, split) => {
+    jest.spyOn(nodeRead, 'readPrefix').mockImplementation(readPrefix);
+    const xml = `${start}<p:notes xmlns:p="p" xmlns:a="a"><a:hlinkClick action="ppaction://program?cmd.exe"/></p:notes>`;
+    let bytes = Buffer.from(xml, encoding === 'utf-8' ? 'utf-8' : 'utf-16le');
+    if (encoding === 'utf-16be') bytes = bytes.swap16();
+    const zip = await JSZip.loadAsync(await renamedNotes('dat', 'x'));
+    const name = NOTES.replace('.xml', '.dat');
+    zip.file(name, bytes);
+    const loaded = await JSZip.loadAsync(await pack(zip));
+    const data = (
+      loaded.file(name) as unknown as {
+        _data: { compressedContent: Uint8Array; compressedSize: number };
+      }
+    )._data;
+    const stored = (part: Buffer) => {
+      const header = Buffer.alloc(5);
+      header.writeUInt16LE(part.length, 1);
+      header.writeUInt16LE(~part.length & 0xffff, 3);
+      return Buffer.concat([header, part]);
+    };
+    data.compressedContent = Buffer.concat([
+      stored(bytes.subarray(0, split)),
+      // more than one input chunk of JSZip
+      ...Array(8000).fill(stored(Buffer.alloc(0))),
+      zlib.deflateRawSync(bytes.subarray(split)),
+    ]);
+    data.compressedSize = data.compressedContent.length;
+    const pptx = await loaded.generateAsync({ type: 'nodebuffer' });
+    if (start === ' ') {
+      // UTF-16 without a byte order mark is refused
+      await expect(checkTemplate(pptx)).rejects.toThrow(/encoding/);
+      return;
+    }
+    expect((await checkTemplate(pptx)).map((finding) => finding.feature)).toContain(
+      'actions',
+    );
+  });
+});
+
+test('readPrefix does not stop at a single byte', async () => {
+  const jpeg = Buffer.concat([Buffer.from('ffd8ffe0', 'hex'), Buffer.alloc(99)]);
+  const zip = await JSZip.loadAsync(
+    await pack(new JSZip().file('a.jpg', jpeg)),
+  );
+  const data = (
+    zip.file('a.jpg') as unknown as { _data: { compressedContent: Uint8Array } }
+  )._data;
+  const block = (part: Buffer) =>
+    Buffer.concat([Buffer.from([0, part.length, 0, 255 - part.length, 255]), part]);
+  data.compressedContent = Buffer.concat([
+    block(jpeg.subarray(0, 1)),
+    ...Array(20).fill(block(Buffer.alloc(0))),
+    zlib.deflateRawSync(jpeg.subarray(1)),
+  ]);
+  const prefix = await nodeRead.readPrefix(zip.file('a.jpg'));
+  expect(prefix.length).toBeGreaterThanOrEqual(4);
 });
 
 test('a part that does not start as XML is not parsed as XML', async () => {

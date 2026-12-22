@@ -30,6 +30,8 @@ export class PptPaths {
   static readonly chartsDir = 'ppt/charts';
   static readonly diagramsDir = 'ppt/diagrams';
   static readonly embeddingsDir = 'ppt/embeddings';
+  static readonly commentsDir = 'ppt/comments';
+  static readonly inkDir = 'ppt/ink';
 
   /**
    * Generic numbered part: `ppt/<prefix>s/<prefix><n>.xml`.
@@ -140,7 +142,11 @@ export class PptPaths {
   }
 
   static comments(n: number): string {
-    return `ppt/comments/comment${n}.xml`;
+    return `${PptPaths.commentsDir}/comment${n}.xml`;
+  }
+
+  static ink(n: number): string {
+    return `${PptPaths.inkDir}/ink${n}.xml`;
   }
 
   /**

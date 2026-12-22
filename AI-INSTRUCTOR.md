@@ -967,9 +967,10 @@ if you pass `Object` or `Reflect` in. Other `Object` helpers (`keys`,
 Each evaluation of one expression has a budget: at most 1,000,000 steps
 (arrow function bodies included) and at most 20,000,000 characters or list
 items in the strings and lists it produces. Functions written in the
-template keep this budget when they are called later. Searches (`includes`,
-`indexOf`, `split`, `replace`, …) and lists inside lists turned into text
-count by the size of what they read. An expression has at most 10,000
+template keep this budget when they are called later. Built-in
+functions and operators count by the size of the lists and texts they read
+(`includes`, `find`, `trim`, `==`, …), 256 items or characters for one step;
+so does passing a list to a function. An expression has at most 10,000
 characters. One renderer runs at most
 200,000 `FOR` iterations in total, nested loops included. Going past a limit
 is a render error.
@@ -3507,7 +3508,7 @@ A chart without an embedded workbook (linked data), or with a binary one (`.xlsb
 
 ### Comments, tags and custom data
 
-`addSlide()` copies classic comments with their authors. Modern (threaded) comments, tags and custom XML data of a slide are not copied.
+`addSlide()` copies classic comments with their authors. Modern (threaded) comments, tags and custom XML data of a slide are not copied. Ink drawings are.
 
 ### Animations
 

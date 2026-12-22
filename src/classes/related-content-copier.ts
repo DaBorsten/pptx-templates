@@ -4,10 +4,11 @@ import { Hyperlink } from '../shapes/hyperlink';
 import { Image } from '../shapes/image';
 import { OLEObject } from '../shapes/ole';
 import type HasShapes from './has-shapes';
+import { copyInk } from './ink-copier';
 
 /**
  * Copies all content related to a slide/master/layout — charts, images,
- * diagrams, OLE objects and hyperlinks — from the source archive into the
+ * diagrams, OLE objects, hyperlinks and ink — from the source archive into the
  * target archive when the slide is appended.
  *
  * Extracted from HasShapes (ROADMAP Phase 2).
@@ -21,6 +22,7 @@ export class RelatedContentCopier {
     await this.copyDiagrams();
     await this.copyOleObjects();
     await this.copyHyperlinks();
+    await copyInk(this.host);
   }
 
   private async copyCharts(): Promise<void> {

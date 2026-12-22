@@ -13,6 +13,10 @@ const REL_TYPE_MODERN_COMMENTS =
 const CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.presentationml.';
 
+/** By local name: the prefix of a namespace is up to the program. */
+const elementsOf = (xml: XmlDocument, name: string): XmlElement[] =>
+  Array.from(xml.getElementsByTagNameNS('*', name));
+
 /**
  * Copies the comments of a slide and their authors.
  *
@@ -25,7 +29,8 @@ export class SlideCommentsCopier {
   constructor(private host: HasShapes) {}
 
   async copySlideComments(): Promise<void> {
-    const { sourceArchive, targetArchive, targetRelsPath } = this.host;
+    const { sourceArchive, targetArchive, targetRelsPath, targetTemplate } =
+      this.host;
 
     await XmlHelper.removeIf({
       archive: targetArchive,
@@ -45,9 +50,9 @@ export class SlideCommentsCopier {
       return;
     }
 
-    let number = 1;
-    while (targetArchive.fileExists(PptPaths.comments(number))) number++;
-    const targetPath = PptPaths.comments(number);
+    const targetPath = PptPaths.comments(
+      targetTemplate.incrementCounter('comments'),
+    );
 
     await FileHelper.zipCopy(
       sourceArchive,
@@ -104,11 +109,12 @@ export class SlideCommentsCopier {
     };
 
     // the parents of replies first: they are found by the ids of the source
-    const parents = Array.from(
-      comments.getElementsByTagName('p15:parentCm'),
-    ).map((element) => ({ element, key: key(element) }));
+    const parents = elementsOf(comments, 'parentCm').map((element) => ({
+      element,
+      key: key(element),
+    }));
 
-    for (const comment of Array.from(comments.getElementsByTagName('p:cm'))) {
+    for (const comment of elementsOf(comments, 'cm')) {
       const author = getAuthor(comment.getAttribute('authorId'));
       const idx = String((Number(author.getAttribute('lastIdx')) || 0) + 1);
       author.setAttribute('lastIdx', idx);
@@ -126,7 +132,7 @@ export class SlideCommentsCopier {
   }
 
   private getAuthorElements(authors?: XmlDocument): XmlElement[] {
-    return Array.from(authors?.getElementsByTagName('p:cmAuthor') ?? []);
+    return authors ? elementsOf(authors, 'cmAuthor') : [];
   }
 
   private findOrAppendAuthor(
@@ -148,13 +154,17 @@ export class SlideCommentsCopier {
     const nextId =
       Math.max(-1, ...elements.map((a) => Number(a.getAttribute('id')) || 0)) +
       1;
-    const author = authors.createElement('p:cmAuthor');
+    const list = authors.documentElement;
+    const author = authors.createElementNS(
+      list.namespaceURI,
+      list.prefix ? `${list.prefix}:cmAuthor` : 'cmAuthor',
+    );
     author.setAttribute('id', String(nextId));
     author.setAttribute('name', name);
     author.setAttribute('initials', initials);
     author.setAttribute('lastIdx', '0');
     author.setAttribute('clrIdx', String(nextId));
-    return authors.documentElement.appendChild(author) as XmlElement;
+    return list.appendChild(author) as XmlElement;
   }
 
   private async getAuthorsPath(archive: IArchive): Promise<string | undefined> {

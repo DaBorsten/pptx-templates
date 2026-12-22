@@ -7,6 +7,7 @@ import Automizer, {
 } from '../src/index';
 import { ILogger } from '../src/helper/logger';
 import { PptPaths } from '../src/helper/ppt-paths';
+import { withoutPptxInvariants } from './helpers/setup-pptx-invariants';
 
 const templateDir = `${__dirname}/pptx-templates`;
 const outputDir = `${__dirname}/pptx-output`;
@@ -213,6 +214,40 @@ describe('cleanup keeps the pictures in use', () => {
     expect(media(zip)).toHaveLength(4);
     expect(await dangling(zip, 'ppt/slides/slide1.xml')).toEqual([]);
     expect(await dangling(zip, 'ppt/slides/slide2.xml')).toEqual([]);
+  });
+
+  test('whose relationships write their names in another case', async () => {
+    const file = 'audit-core-cleanup-case.test.pptx';
+    const root = await edited('SlideWithImages.pptx', async (zip, patch) => {
+      for (const slide of [1, 2]) {
+        const rels = PptPaths.slideRels(slide);
+        if (!zip.file(rels)) continue;
+        zip.file(
+          rels,
+          (await zip.file(rels).async('string')).replace(
+            /media\/image/g,
+            'Media/IMAGE',
+          ),
+        );
+      }
+      await patch('[Content_Types].xml', (xml) =>
+        xml.replace('/ppt/slides/slide1.xml', '/ppt/Slides/slide1.xml'),
+      );
+    });
+    const before = media(await JSZip.loadAsync(root)).sort();
+    // the invariants compare part names by case
+    await withoutPptxInvariants(() =>
+      automizer({ cleanup: true })
+        .loadRoot(root)
+        .load('EmptySlide.pptx', 'empty')
+        .addSlide('empty', 1)
+        .write(file),
+    );
+    const zip = await open(file);
+    expect(media(zip).sort()).toEqual(before);
+    expect(await text(zip, '[Content_Types].xml')).toContain(
+      'PartName="/ppt/Slides/slide1.xml"',
+    );
   });
 
   test('but not the pictures of removed slides', async () => {
@@ -575,6 +610,215 @@ describe('addSlide copies every related part', () => {
       .addSlide('source', 1)
       .write(plain);
     expect(await commentsOf(plain, 2)).toEqual(['Ben: source', 'Ben: reply']);
+  });
+
+  test('comments and authors with other namespace prefixes', async () => {
+    const prefixed = async (deck: Buffer) =>
+      edited(deck, async (_zip, patch) => {
+        for (const part of ['comments/comment1.xml', 'commentAuthors.xml']) {
+          await patch(`ppt/${part}`, (xml) =>
+            xml
+              .replace(/(<\/?|xmlns:)p(?=[:=])/g, '$1q')
+              .replace(/(<\/?|xmlns:)p15(?=[:=])/g, '$1x'),
+          );
+        }
+      });
+    const root = await withComment('RootTemplate.pptx', 'Ada', 'root');
+    const source = await withComment('SlideWithShapes.pptx', 'Ben', 'source');
+    const run = async (rootDeck: Buffer, sourceDeck: Buffer, file: string) => {
+      await automizer()
+        .loadRoot(rootDeck)
+        .load(sourceDeck, 'source')
+        .addSlide('source', 1)
+        .write(file);
+      const zip = await open(file);
+      const authors = await text(zip, 'ppt/commentAuthors.xml');
+      const ben = /id="(\d+)" name="Ben"[^>]*lastIdx="2"/.exec(authors)[1];
+      expect(ben).toBe('1');
+      const [part] = (await relsOf(zip, 'ppt/slides/slide2.xml')).filter(
+        (r) => r.type === 'comments',
+      );
+      expect(
+        (await text(zip, part.path)).match(/authorId="\d+"/g),
+      ).toEqual(Array(3).fill(`authorId="${ben}"`));
+      return authors;
+    };
+    await run(root, await prefixed(source), 'audit-core-comments-prefix.test.pptx');
+    // a new author takes the prefix of the list
+    expect(
+      await run(
+        await prefixed(root),
+        source,
+        'audit-core-comments-prefix-root.test.pptx',
+      ),
+    ).toMatch(/<q:cmAuthor [^>]*name="Ben"/);
+  });
+
+  test('comments are numbered above the highest number in use', async () => {
+    const file = 'audit-core-comments-gap.test.pptx';
+    const root = await edited(
+      await withComment('RootTemplate.pptx', 'Ada', 'root'),
+      async (zip, patch) => {
+        zip.file(
+          'ppt/comments/comment3.xml',
+          await zip.file('ppt/comments/comment1.xml').async('string'),
+        );
+        await patch('[Content_Types].xml', (xml) =>
+          xml.replace(
+            /<Override PartName="\/ppt\/comments\/comment1\.xml"[^>]*>/,
+            (tag) => tag + tag.replace('comment1', 'comment3'),
+          ),
+        );
+      },
+    );
+    await automizer()
+      .loadRoot(root)
+      .load(await withComment('SlideWithShapes.pptx', 'Ben', 'source'), 'source')
+      .addSlide('source', 1)
+      .addSlide('source', 1)
+      .write(file);
+    const again = 'audit-core-comments-gap-reloaded.test.pptx';
+    await automizer()
+      .loadRoot(fs.readFileSync(`${outputDir}/${file}`))
+      .load(await withComment('SlideWithShapes.pptx', 'Ben', 'source'), 'source')
+      .addSlide('source', 1)
+      .write(again);
+    const numbers = Object.keys((await open(again)).files)
+      .map((name) => /^ppt\/comments\/comment(\d+)\.xml$/.exec(name)?.[1])
+      .filter(Boolean);
+    expect(numbers.sort()).toEqual(['1', '3', '4', '5', '6']);
+  });
+
+  const INK = 'application/inkml+xml';
+  const ink = (id: string) =>
+    '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">' +
+    '<mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14">' +
+    `<p:contentPart ${R} p14:bwMode="auto" r:id="${id}"><p14:nvContentPartPr><p14:cNvPr id="78" name="Ink"/><p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr>` +
+    '<p14:xfrm><a:off x="0" y="0"/><a:ext cx="360000" cy="360000"/></p14:xfrm></p:contentPart></mc:Choice>' +
+    '<mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id="78" name="Ink"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>' +
+    `<p:blipFill><a:blip ${R} r:embed="rId91"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+    '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="360000" cy="360000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></mc:Fallback></mc:AlternateContent>';
+
+  /** Slide 1 with an ink drawing in a group. */
+  const withInk = (template: string, content: string, fallback = true) =>
+    edited(template, async (zip, patch) => {
+      zip.file(
+        'ppt/ink/ink1.xml',
+        `<inkml:ink xmlns:inkml="http://www.w3.org/2003/InkML"><inkml:trace>${content}</inkml:trace></inkml:ink>`,
+      );
+      zip.file('ppt/media/image91.png', `preview of ${content}`);
+      await patch(
+        'ppt/slides/_rels/slide1.xml.rels',
+        addRels(
+          rel('rId90', 'customXml', '../ink/ink1.xml'),
+          rel('rId91', 'image', '../media/image91.png'),
+        ),
+      );
+      await patch('ppt/slides/slide1.xml', (xml) =>
+        xml.replace(
+          '</p:spTree>',
+          '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="77" name="InkGroup"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>' +
+            `${fallback ? ink('rId90') : ink('rId90').replace(/<mc:Fallback>.*<\/mc:Fallback>/, '<mc:Fallback/>')}</p:grpSp></p:spTree>`,
+        ),
+      );
+      const types = await zip.file('[Content_Types].xml').async('string');
+      await patch(
+        '[Content_Types].xml',
+        addTypes(
+          (types.includes('Extension="png"')
+            ? ''
+            : '<Default Extension="png" ContentType="image/png"/>') +
+            `<Override PartName="/ppt/ink/ink1.xml" ContentType="${INK}"/>`,
+        ),
+      );
+    });
+
+  test.each([false, true])(
+    'ink drawings (assertRelatedContents: %s)',
+    async (assertRelatedContents) => {
+      const file = `audit-core-ink-${assertRelatedContents}.test.pptx`;
+      await automizer({ assertRelatedContents })
+        .loadRoot(await withInk('RootTemplate.pptx', '1 1'))
+        .load(await withInk('SlideWithShapes.pptx', '2 2'), 'source')
+        .addSlide('source', 1)
+        .addSlide('source', 1, (slide) =>
+          slide.modifyElement('InkGroup', () => undefined),
+        )
+        .addSlide('source', 2, (slide) =>
+          slide.addElement('source', 1, 'InkGroup'),
+        )
+        .write(file);
+      const zip = await open(file);
+      for (const [slide, content] of [
+        [1, '1 1'],
+        [2, '2 2'],
+        [3, '2 2'],
+        [4, '2 2'],
+      ] as const) {
+        const part = PptPaths.slide(slide);
+        expect(await dangling(zip, part)).toEqual([]);
+        const [path] = await referenced(zip, part, 'p:contentPart', 'r:id');
+        expect(await text(zip, path)).toContain(`>${content}<`);
+        expect(await text(zip, '[Content_Types].xml')).toContain(
+          `<Override PartName="/${path}" ContentType="${INK}"/>`,
+        );
+      }
+      // one part per slide, no leftovers
+      expect(
+        Object.keys(zip.files).filter((name) => /^ppt\/ink\/./.test(name)),
+      ).toHaveLength(4);
+    },
+  );
+
+  test('ink without a fallback picture is added with its group', async () => {
+    const file = 'audit-core-ink-no-fallback.test.pptx';
+    await automizer()
+      .loadRoot('RootTemplate.pptx')
+      .load(await withInk('SlideWithShapes.pptx', '2 2', false), 'source')
+      .addSlide('source', 2, (slide) =>
+        slide.addElement('source', 1, 'InkGroup'),
+      )
+      .write(file);
+    const zip = await open(file);
+    const part = 'ppt/slides/slide2.xml';
+    const [path] = await referenced(zip, part, 'p:contentPart', 'r:id');
+    expect(await text(zip, path)).toContain('>2 2<');
+    expect(await dangling(zip, part)).toEqual([]);
+  });
+
+  test('imported layouts leave out custom XML', async () => {
+    const file = 'audit-core-layout-custom-xml.test.pptx';
+    const source = await edited(
+      'SlidesWithAdditionalMaster.pptx',
+      async (zip, patch) => {
+        zip.file('customXml/item9.xml', '<x/>');
+        zip.file('customXml/itemProps9.xml', '<x/>');
+        zip.file(
+          'customXml/_rels/item9.xml.rels',
+          relsPart(rel('rId1', 'customXmlProps', 'itemProps9.xml')),
+        );
+        for (const name of Object.keys(zip.files)) {
+          if (/^ppt\/slideLayouts\/_rels\/.*\.rels$/.test(name)) {
+            await patch(
+              name,
+              addRels(rel('rId90', 'customXml', '../../customXml/item9.xml')),
+            );
+          }
+        }
+      },
+    );
+    await automizer()
+      .loadRoot('EmptyTemplate.pptx')
+      .load(source, 'source')
+      .addMaster('source', 1)
+      .write(file);
+    const zip = await open(file);
+    const layouts = Object.keys(zip.files).filter((name) =>
+      /^ppt\/slideLayouts\/[^/]+\.xml$/.test(name),
+    );
+    for (const layout of layouts) {
+      expect(await dangling(zip, layout)).toEqual([]);
+    }
   });
 
   test('relationships nothing refers to are dropped if their part is not copied', async () => {

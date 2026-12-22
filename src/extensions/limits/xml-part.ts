@@ -12,6 +12,9 @@ const XML_START = [
   /^(?:\xef\xbb\xbf)?[ \t\r\n]*(?:<(?:[?!A-Za-z_:\xc3-\xf4]|$)|$)/,
   /^(?:\xff\xfe)?(?:[ \t\r\n]\0)*(?:<(?:\0|$)|$)/,
   /^(?:\xfe\xff)?(?:\0[ \t\r\n])*(?:\0<|$)/,
+  // Nothing but a start that ends within a byte order mark or a UTF-16
+  // character: a crafted deflate stream hands out as little as one byte.
+  /^(?:\xef\xbb?|\xff|\xfe|(?:\xff\xfe)?(?:[ \t\r\n]\0)*[ \t\r\n]|(?:\xfe\xff)?(?:\0[ \t\r\n])*\0)$/,
 ];
 
 const known = new WeakMap<JSZip.JSZipObject, Promise<boolean>>();

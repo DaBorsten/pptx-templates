@@ -1,6 +1,7 @@
 import fs from 'fs';
 import JSZip from 'jszip';
 import Automizer, { renderDeck } from '../src/index';
+import { excelWorkbook, olePackage } from './helpers/ole-object';
 import { checkPptxInvariants } from './helpers/pptx-invariants';
 
 /*
@@ -13,14 +14,19 @@ const outputDir = `${__dirname}/pptx-output`;
 const REL =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
 
-const oleFrame = (id: number, rId: string, imageRId: string) =>
+const oleFrame = (
+  id: number,
+  rId: string,
+  imageRId: string,
+  progId: string,
+) =>
   `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Embedded ${id}"/>` +
   '<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>' +
   '<p:xfrm><a:off x="100000" y="100000"/><a:ext cx="1000000" cy="1000000"/></p:xfrm>' +
   '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">' +
   '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">' +
-  `<mc:Choice xmlns:v="urn:schemas-microsoft-com:vml" Requires="v"><p:oleObj name="Object" r:id="${rId}" imgW="100" imgH="100" progId="Excel.Sheet.12"><p:embed/></p:oleObj></mc:Choice>` +
-  `<mc:Fallback><p:oleObj name="Object" r:id="${rId}" imgW="100" imgH="100" progId="Excel.Sheet.12"><p:embed/>` +
+  `<mc:Choice xmlns:v="urn:schemas-microsoft-com:vml" Requires="v"><p:oleObj name="Object" r:id="${rId}" imgW="100" imgH="100" progId="${progId}"><p:embed/></p:oleObj></mc:Choice>` +
+  `<mc:Fallback><p:oleObj name="Object" r:id="${rId}" imgW="100" imgH="100" progId="${progId}"><p:embed/>` +
   `<p:pic><p:nvPicPr><p:cNvPr id="${id + 100}" name="Preview ${id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>` +
   `<p:blipFill><a:blip r:embed="${imageRId}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
   '<p:spPr><a:xfrm><a:off x="100000" y="100000"/><a:ext cx="1000000" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>' +
@@ -55,9 +61,12 @@ const embeddingsTemplate = async (
     .file('ppt/media/image4.png')
     .async('nodebuffer');
   zip.file('ppt/media/preview1.png', png);
-  zip.file('ppt/embeddings/oleObject1.bin', 'OLE-OF-SLIDE-1');
-  zip.file('ppt/embeddings/Microsoft_Excel_Worksheet.xlsx', 'XLSX-OF-SLIDE-2');
-  zip.file('ppt/embeddings/oleObject2.bin', 'OLE-OF-SLIDE-3');
+  zip.file('ppt/embeddings/oleObject1.bin', olePackage('OLE-OF-SLIDE-1'));
+  zip.file(
+    'ppt/embeddings/Microsoft_Excel_Worksheet.xlsx',
+    await excelWorkbook(),
+  );
+  zip.file('ppt/embeddings/oleObject2.bin', olePackage('OLE-OF-SLIDE-3'));
   const embeds: Record<number, [string, string]> = {
     1: ['oleObject', '../embeddings/oleObject1.bin'],
     2: ['package', '../embeddings/Microsoft_Excel_Worksheet.xlsx'],
@@ -78,7 +87,7 @@ const embeddingsTemplate = async (
       slide,
       (await zip.file(slide).async('string')).replace(
         '</p:spTree>',
-        `${oleFrame(90 + Number(n), 'rId7', 'rId8')}</p:spTree>`,
+        `${oleFrame(90 + Number(n), 'rId7', 'rId8', type === 'package' ? 'Excel.Sheet.12' : 'Package')}</p:spTree>`,
       ),
     );
     const notesRels = `ppt/notesSlides/_rels/notesSlide${n}.xml.rels`;
@@ -128,6 +137,7 @@ type OutputSlide = {
   part: string;
   text: string;
   notes?: { part: string; text: string; backTo: string[] };
+  /** `content` in base64 */
   embeddings: { type: string; part: string; content: string }[];
 };
 
@@ -190,7 +200,7 @@ const inspect = async (pptx: Buffer) => {
         slide.embeddings.push({
           type: rel.type,
           part: target,
-          content: (await read(target)) ?? 'MISSING',
+          content: (await zip.file(target)?.async('base64')) ?? 'MISSING',
         });
       }
     }
@@ -211,6 +221,13 @@ const inspect = async (pptx: Buffer) => {
     ),
   };
 };
+
+/** The embedding of each slide of the template, in base64. */
+const embedded = async () => ({
+  ole1: olePackage('OLE-OF-SLIDE-1').toString('base64'),
+  xlsx2: (await excelWorkbook()).toString('base64'),
+  ole3: olePackage('OLE-OF-SLIDE-3').toString('base64'),
+});
 
 const keep = async (name: string, pptx: Buffer) => {
   fs.writeFileSync(`${outputDir}/${name}`, pptx);
@@ -256,11 +273,12 @@ test('renderDeck: every copy of a flow() slide gets its own embedding and notes'
   expect(notesParts.sort()).toEqual(slides.map((s) => s.notes.part).sort());
 
   // Every embedding exists, with the content of its own source slide
+  const { ole1, xlsx2, ole3 } = await embedded();
   expect(slides.map((s) => s.embeddings.map((e) => e.content))).toEqual([
-    ['OLE-OF-SLIDE-1'],
-    ['OLE-OF-SLIDE-1'],
-    ['XLSX-OF-SLIDE-2'],
-    ['OLE-OF-SLIDE-3'],
+    [ole1],
+    [ole1],
+    [xlsx2],
+    [ole3],
   ]);
   // The embedded worksheet stays a package, with its extension
   expect(slides[2].embeddings[0].type).toBe('package');
@@ -310,10 +328,11 @@ test('addSlide: embeddings of different slides do not overwrite each other', asy
   await keep('embeddings-notes-addslide.test.pptx', pptx);
   const { slides, duplicateContentTypes } = await inspect(pptx);
 
+  const { ole1, xlsx2, ole3 } = await embedded();
   expect(slides.map((s) => s.embeddings.map((e) => e.content))).toEqual([
-    ['OLE-OF-SLIDE-1'],
-    ['OLE-OF-SLIDE-3'],
-    ['XLSX-OF-SLIDE-2'],
+    [ole1],
+    [ole3],
+    [xlsx2],
   ]);
   expect(duplicateContentTypes).toEqual([]);
 });

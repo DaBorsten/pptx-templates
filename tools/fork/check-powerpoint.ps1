@@ -4,10 +4,6 @@
 # (that is `validate:pptx`).
 param([string]$Path = "$PSScriptRoot\..\..\__tests__\pptx-output")
 
-# Their test fixture embeds placeholder text as OLE/xlsx data, so the input
-# template is refused as well.
-$fixtureBroken = 'embeddings-notes-addslide.test.pptx', 'embeddings-notes-flow.test.pptx'
-
 $files = @(Get-ChildItem -Path $Path -Filter *.pptx -ErrorAction Stop)
 if (!$files) { Write-Host "No .pptx files in $Path (run the tests first)"; exit 1 }
 
@@ -18,7 +14,6 @@ $wasInUse = $app.Presentations.Count -gt 0
 $failed = 0
 try {
   foreach ($file in $files) {
-    if ($fixtureBroken -contains $file.Name) { continue }
     try {
       # ReadOnly, not Untitled, no window
       $app.Presentations.Open($file.FullName, -1, 0, 0).Close()
