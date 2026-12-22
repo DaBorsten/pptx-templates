@@ -184,6 +184,8 @@ const DIRECT_ACCESS = new Set<unknown>([
     'substr',
     'substring',
   ]),
+  ...methodsOf(Map.prototype, ['get', 'has', 'set', 'delete']),
+  ...methodsOf(Set.prototype, ['has', 'add', 'delete']),
 ]);
 
 /** Checked by checkCall; wrapped when read as a value (a native callback). */
@@ -257,6 +259,11 @@ const readSize = (value: unknown): number => {
   if (typeof value === 'string' || Array.isArray(value)) return value.length;
   return ArrayBuffer.isView(value) ? value.byteLength : 0;
 };
+
+const isCollection = (
+  value: unknown,
+): value is Map<unknown, unknown> | Set<unknown> =>
+  value instanceof Map || value instanceof Set;
 
 /** Functions written in a template. */
 const templateFunctions = new WeakSet<object>();
@@ -1112,7 +1119,10 @@ export class TemplateExpression {
       }
     }
     if (isNative && !DIRECT_ACCESS.has(fn)) {
-      this.spend(readSize(thisArg) / READS_PER_STEP);
+      this.spend(
+        (isCollection(thisArg) ? thisArg.size : readSize(thisArg)) /
+          READS_PER_STEP,
+      );
     }
     // a native callee would call these itself (`list.map(F.call, F)`)
     for (const arg of args) this.checkResult(arg);
@@ -1293,7 +1303,8 @@ export class TemplateExpression {
       typeof value === 'function' &&
       (GUARDED_CALLS.has(value) ||
         TEXT_METHODS.has(value) ||
-        ArrayBuffer.isView(object))
+        ArrayBuffer.isView(object) ||
+        isCollection(object))
     ) {
       const fn = value as (...args: unknown[]) => unknown;
       // eslint-disable-next-line @typescript-eslint/no-this-alias

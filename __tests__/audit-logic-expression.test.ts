@@ -138,6 +138,9 @@ describe('native calls are charged for their work', () => {
     'isNaN(l) && 1',
     'buf.every(isFinite)',
     'buf.findIndex(isNaN)',
+    'map.keys().next()',
+    'set.forEach(isNaN)',
+    '[isNaN].map(set.forEach, set)',
     's.trim()',
     '+s',
     `s == '1'`,
@@ -149,7 +152,9 @@ describe('native calls are charged for their work', () => {
     const [s, t] = [' '.repeat(1_000_000), ' '.repeat(1_000_000)];
     const buf = Buffer.alloc(1_000_000);
     const calls = Array.from({ length: 300 }, (_, i) => i);
-    const data = { l, s, t, buf, calls, isFinite, isNaN };
+    const set = new Set(l.map((_, i) => i));
+    const map = new Map(l.map((_, i) => [i, i]));
+    const data = { l, s, t, buf, map, set, calls, isFinite, isNaN };
     expect(() => evaluate(`calls.map(i => ${call})`, data)).toThrow(
       /evaluation steps|characters or list items/,
     );
@@ -185,6 +190,18 @@ describe('native calls are charged for their work', () => {
         calls,
       }),
     ).toBe(1000);
+  });
+
+  test('looking up a key in a large map or set stays cheap', () => {
+    const keys = Array.from({ length: 100_000 }, (_, i) => i);
+    const data = {
+      map: new Map(keys.map((key) => [key, key])),
+      set: new Set(keys),
+      calls: keys.slice(0, 10_000),
+    };
+    expect(
+      evaluate('calls.filter(i => set.has(i) && map.get(i) === i).length', data),
+    ).toBe(10_000);
   });
 
   test('a list method needs a list, not an object with a length', () => {

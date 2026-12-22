@@ -175,20 +175,32 @@ test('large tables are filled in linear time', async () => {
   const rows = Array.from({ length: count }, (_, r) =>
     [0, 1, 2, 3, 4].map((c) => r * 5 + c),
   );
-  let duration = 0;
-  const { frame, cells } = await fillTable(
-    [
-      (element: XmlElement) => {
-        const start = Date.now();
-        modify.setTable(body(rows))(element);
-        duration = Date.now() - start;
-      },
-    ],
+  const fill = async (length: number, output: string) => {
+    let duration = 0;
+    const table = await fillTable(
+      [
+        (element: XmlElement) => {
+          const start = performance.now();
+          modify.setTable(body(rows.slice(0, length)))(element);
+          duration = performance.now() - start;
+        },
+      ],
+      output,
+    );
+    return { ...table, duration };
+  };
+  const quarter = await fill(
+    count / 4,
+    'audit-modify-table-quarter.test.pptx',
+  );
+  const { frame, cells, duration } = await fill(
+    count,
     'audit-modify-table-large.test.pptx',
   );
 
-  // took minutes
-  expect(duration).toBeLessThan(20000);
+  // Four times the rows: 4 if linear, 16 if quadratic. A limit in seconds
+  // fails on a slow machine.
+  expect(duration / quarter.duration).toBeLessThan(10);
   expect(cells).toHaveLength(count);
   expect(cells[count - 1].map((cell) => cell.textContent)).toEqual(
     rows[count - 1].map(String),

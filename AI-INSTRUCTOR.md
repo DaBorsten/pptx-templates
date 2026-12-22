@@ -968,7 +968,7 @@ Each evaluation of one expression has a budget: at most 1,000,000 steps
 (arrow function bodies included) and at most 20,000,000 characters or list
 items in the strings and lists it produces. Functions written in the
 template keep this budget when they are called later. Built-in
-functions and operators count by the size of the lists and texts they read
+functions and operators count by the size of the lists, texts, maps and sets they read
 (`includes`, `find`, `trim`, `==`, …), 256 items or characters for one step;
 so does passing a list to a function. An expression has at most 10,000
 characters. One renderer runs at most

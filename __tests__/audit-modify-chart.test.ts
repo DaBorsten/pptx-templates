@@ -83,7 +83,7 @@ const fill = async (
       .all('Relationship')
       .find(matches)
       .getAttribute('Target')
-      .replace('../', 'ppt/');
+      .replace(/^\.\.\//, 'ppt/');
   };
   const chartPart = await target(
     `ppt/slides/slide${slide}.xml`,

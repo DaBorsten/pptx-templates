@@ -46,7 +46,8 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
   they are flattened or turned into text, and `includes`, `indexOf`, `split`,
   `replace` and similar calls count by the size of what they search. A tag of
   a few hundred characters could block the process or take gigabytes. So do
-  all built-in functions and operators that read a long list, text or buffer
+  all built-in functions and operators that read a long list, text, buffer,
+  `Map` or `Set`
   (`list.findIndex(''.endsWith, 'x')`, `text.trim()`, `+text`); they read it
   for free.
 - `limits.evaluationOutput` counts what is written to the slides: stored
