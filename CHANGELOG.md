@@ -6,6 +6,8 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
 ### Changed
 
 - `Object.assign`, `freeze`, `seal` and `preventExtensions` in a template
@@ -1152,7 +1154,8 @@ for that history.
   into one `.png` part. The fallback now gets the same placeholder PNG that
   pptxgenjs 3.12 wrote.
 
-[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/DaBorsten/pptx-templates/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/DaBorsten/pptx-templates/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/DaBorsten/pptx-templates/compare/v0.5.2...v0.6.0
