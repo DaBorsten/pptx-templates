@@ -287,9 +287,10 @@ describe('slide links outside the slides', () => {
     expect(!!target).toBe(linked);
     if (linked) {
       // the value may be in a run of its own
-      expect((await text(both, target)).replace(/<[^<>]*>/g, '')).toContain(
-        'INTERNAL x',
-      );
+      const xml = await text(both, target);
+      expect(
+        [...xml.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => m[1]).join(''),
+      ).toContain('INTERNAL x');
     }
     expect(
       names(both).filter((name) => /^ppt\/slides\/[^/]+$/.test(name)),

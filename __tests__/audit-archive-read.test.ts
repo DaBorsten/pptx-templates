@@ -27,9 +27,10 @@ const withText = (xml: string, value: string) => {
   expect(changed).not.toBe(xml);
   return changed;
 };
-/** The slides of a deck, joined. */
 /** The text only: a value may be in a run of its own. */
-const plain = (xml: string) => xml.replace(/<[^<>]*>/g, '');
+const plain = (xml: string) =>
+  [...xml.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => m[1]).join('');
+/** The slides of a deck, joined. */
 const slides = async (pptx: Buffer) => {
   const zip = await JSZip.loadAsync(pptx, { checkCRC32: true });
   const parts = zip.file(/^ppt\/slides\/slide\d+\.xml$/);
