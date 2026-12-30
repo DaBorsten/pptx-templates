@@ -1,14 +1,14 @@
 import JSZip from 'jszip';
 import { readFastAsync } from '../../helper/archive/jszip-fast-read';
-import { encodingOf, isXmlPart, notXml } from '../limits/xml-part';
+import { decodeXml, isXmlPart, notXml } from '../limits/xml-part';
 
 /**
  * The text of an XML part of `zip`, or undefined if there is none: what
  * `zip.file(name)?.async('string')` returns. A part loaded from the file
  * and unchanged since is inflated with Node's zlib right away (readFast);
  * JSZip inflates in JavaScript and waits a macrotask per part, which adds
- * up for the many small parts renderDeck reads. Throws for a loaded part
- * that is not XML.
+ * up for the many small parts renderDeck reads. A part in UTF-16, which has
+ * a byte order mark, is decoded. Throws for a loaded part that is not XML.
  */
 export const readText = async (
   zip: JSZip,
@@ -24,23 +24,11 @@ export const readText = async (
     }
   }
   if (!(await isXmlPart(file))) throw notXml(name);
-  return (
+  const text =
     ((await readFastAsync(file, 'string')) as string | undefined) ??
-    file.async('string')
-  );
-};
-
-/**
- * readText for a part that may be in UTF-16, which has a byte order mark:
- * read as UTF-8, its bytes become replacement characters. '' if there is no
- * such part.
- */
-export const readDecoded = async (
-  zip: JSZip,
-  name: string,
-): Promise<string> => {
-  const text = await readText(zip, name);
-  if (!text?.startsWith('\ufffd')) return text ?? '';
-  const bytes = await zip.file(name).async('uint8array');
-  return new TextDecoder(encodingOf(bytes)).decode(bytes);
+    (await file.async('string'));
+  // read as UTF-8, a UTF-16 byte order mark becomes replacement characters
+  return text.startsWith('\ufffd')
+    ? decodeXml(await file.async('uint8array'))
+    : text;
 };

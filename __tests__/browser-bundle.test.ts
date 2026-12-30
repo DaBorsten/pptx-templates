@@ -5,9 +5,11 @@ import { webcrypto } from 'crypto';
 import JSZip from 'jszip';
 import { build, Plugin } from 'esbuild';
 import Automizer, {
+  checkTemplate,
   countFlowPages,
   isSlideHidden,
   lintTemplate,
+  modify,
   renderDeck,
 } from '../src/index';
 import { checkPptxInvariants } from './helpers/pptx-invariants';
@@ -74,7 +76,7 @@ beforeAll(async () => {
   const result = await build({
     stdin: {
       contents:
-        "export { renderDeck, countFlowPages, isSlideHidden, lintTemplate } from './src/index';",
+        "export { default as Automizer, checkTemplate, modify, renderDeck, countFlowPages, isSlideHidden, lintTemplate } from './src/index';",
       resolveDir: root,
       loader: 'ts',
     },
@@ -84,6 +86,8 @@ beforeAll(async () => {
     globalName: 'PptxTemplates',
     write: false,
     metafile: true,
+    // as in tsconfig.json: subclasses redeclare fields the base class sets
+    tsconfigRaw: { compilerOptions: { useDefineForClassFields: false } },
     logLevel: 'silent',
     plugins: [browserFieldForSources()],
   });
@@ -131,6 +135,9 @@ const browserContext = ({
   const U8 = vm.runInContext('Uint8Array', context) as Uint8ArrayConstructor;
   const parse = vm.runInContext('JSON.parse', context) as JSON['parse'];
   const api = vm.runInContext('PptxTemplates', context) as {
+    Automizer: typeof Automizer;
+    checkTemplate: typeof checkTemplate;
+    modify: typeof modify;
     renderDeck: typeof renderDeck;
     countFlowPages: typeof countFlowPages;
     isSlideHidden: typeof isSlideHidden;
@@ -587,4 +594,71 @@ test('the browser async context keeps its value until the promise settles', asyn
   });
   seen.push(context.getStore());
   expect(seen).toEqual(['outer', 'outer', 'inner', 'outer', undefined]);
+});
+
+test('a render sees no link schemes of an Automizer running at the same time', async () => {
+  const { api, bytes } = browserContext();
+  const read = (name: string) =>
+    bytes(fs.readFileSync(`${templates}/${name}`)) as Buffer;
+  const url = 'file://server.invalid/a.pdf';
+  /** Writes a link to `url`; `during` runs while its slide is written. */
+  const write = (schemes?: string[], during?: () => Promise<unknown>) =>
+    new api.Automizer({ allowedLinkSchemes: schemes, verbosity: 0 })
+      .loadRoot(read('RootTemplate.pptx'))
+      .load(read('EmptySlide.pptx'), 'empty')
+      .addSlide('empty', 1, (slide) => {
+        if (during) slide.modify(async () => void (await during()));
+        slide.modifyElement('Textfeld 3', [api.modify.addHyperlink(url)]);
+      })
+      .getJSZip();
+  const zip = await JSZip.loadAsync(read('SlideWithLink.pptx'));
+  const rels = 'ppt/slides/_rels/slide1.xml.rels';
+  zip.file(
+    rels,
+    (await zip.file(rels).async('string')).replace(
+      '</Relationships>',
+      `<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${url}" TargetMode="External"/></Relationships>`,
+    ),
+  );
+  const linked = bytes(await zip.generateAsync({ type: 'uint8array' }));
+
+  const refused = /"file" is not allowed/;
+  // the other run has its schemes back afterwards: write() resolves
+  await write(['file'], async () => {
+    await expect(write()).rejects.toThrow(refused);
+    await expect(write(['ms-excel'])).rejects.toThrow(refused);
+    expect(await api.checkTemplate(linked)).toEqual([
+      expect.objectContaining({ feature: 'links' }),
+    ]);
+    // an Automizer inside with the same schemes, or without such a link
+    await write(['file']);
+    await new api.Automizer({ verbosity: 0 })
+      .loadRoot(read('RootTemplate.pptx'))
+      .getJSZip();
+  });
+  await expect(write()).rejects.toThrow(refused);
+});
+
+test('the browser reads an ArrayBuffer of an iframe and repairs a wrong CRC', async () => {
+  const pptx = fs.readFileSync(`${templates}/SlideWithImages.pptx`);
+  const part = 'ppt/media/image1.jpg';
+  for (const [signature, header, crc] of [
+    [0x04034b50, 30, 14],
+    [0x02014b50, 46, 16],
+  ]) {
+    let at = pptx.indexOf(part);
+    while (pptx.readUInt32LE(at - header) !== signature) {
+      at = pptx.indexOf(part, at + 1);
+    }
+    pptx.writeUInt32LE(0xdeadbeef, at - header + crc);
+  }
+  for (const compressionStream of [true, false]) {
+    const { api } = browserContext({ compressionStream });
+    // this realm's ArrayBuffer is a foreign one for the bundle
+    const own = new Uint8Array(pptx).buffer;
+    const output = await api.renderDeck(own, {});
+    await expect(
+      JSZip.loadAsync(Buffer.from(output), { checkCRC32: true }),
+    ).resolves.toBeDefined();
+  }
 });

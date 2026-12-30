@@ -520,3 +520,28 @@ describe('browser async context', () => {
     expect(context.getStore()).toBeUndefined();
   });
 });
+
+test('a font whose names share their text is refused', () => {
+  // 8000 family names, each the same 64 KB (or starting two bytes later)
+  const records = 8000;
+  const strings = 6 + 12 * records;
+  const name = Buffer.alloc(strings + 0xffff + 2 * records, 'a');
+  name.writeUInt16BE(records, 2);
+  name.writeUInt16BE(strings & 0xffff, 4);
+  for (let i = 0; i < records; i++) {
+    const at = 6 + 12 * i;
+    name.writeUInt16BE(3, at);
+    name.writeUInt16BE(1, at + 6);
+    name.writeUInt16BE(0xfffe, at + 8);
+    name.writeUInt16BE(2 * i, at + 10);
+  }
+  const header = Buffer.alloc(28);
+  header.writeUInt32BE(0x00010000, 0);
+  header.writeUInt16BE(1, 4);
+  header.write('name', 12, 'latin1');
+  header.writeUInt32BE(28, 20);
+  header.writeUInt32BE(name.length, 24);
+  const start = Date.now();
+  expect(() => FontFace.describe(Buffer.concat([header, name]), 'evil.ttf')).toThrow(/tables overlap/);
+  expect(Date.now() - start).toBeLessThan(1000);
+});

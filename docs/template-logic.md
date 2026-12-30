@@ -302,7 +302,10 @@ Reflection is refused as well: `Object.getPrototypeOf`,
 `Object.setPrototypeOf`, `Object.getOwnPropertyDescriptor(s)`,
 `Object.defineProperty`/`defineProperties` and every `Reflect` method, even
 if you pass `Object` or `Reflect` in. Other `Object` helpers (`keys`,
-`values`, `entries`, `fromEntries`) work.
+`values`, `entries`, `fromEntries`) work. `Object.assign`, `freeze`, `seal`
+and `preventExtensions` take only an object or list written in the template,
+so they cannot change your data or `Object` itself:
+`Object.assign({}, user, { age: 36 })`.
 
 Each evaluation of one expression has a budget: at most 1,000,000 steps
 (arrow function bodies included) and at most 20,000,000 characters or list

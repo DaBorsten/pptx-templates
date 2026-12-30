@@ -17,11 +17,15 @@ import { OutputTemplate, SourceTemplate, Template } from './classes/template';
 import { ModifyXmlCallback, TemplateInfo } from './types/xml-types';
 import { GeneralHelper } from './helper/general-helper';
 import { ConsoleLogger, ILogger, runWithLogger } from './helper/logger';
-import { runWithLinkSchemes } from './extensions/link-scheme';
+import { startWithLinkSchemes } from './extensions/link-scheme';
 import { Master } from './classes/master';
 import { Layout } from './classes/layout';
 import { SlideMasterRemover } from './classes/slide-master-remover';
 import { ROOT_TEMPLATE_ALIAS } from './constants/constants';
+import {
+  removeStaleSlideReferences,
+  retargetCopiedSlideLinks,
+} from './extensions/slide-references';
 import { ILayout } from './interfaces/ilayout';
 import path from 'path';
 import * as fs from './platform';
@@ -700,12 +704,15 @@ export default class Automizer implements IPresentationProps {
   // logger and link-scheme opt-in for everything run inside `fn`
   private withContext<T>(fn: () => T): T {
     return runWithLogger(this.logger, () =>
-      runWithLinkSchemes(this.params.allowedLinkSchemes, fn),
+      startWithLinkSchemes(this.params.allowedLinkSchemes, fn),
     );
   }
 
   private async runFinalize(): Promise<void> {
     return this.withContext(async () => {
+      if (this.rootTemplate.count('slides') === undefined) {
+        await this.rootTemplate.initializeCounter();
+      }
       await this.writeMasterSlides();
       await this.writeSlides();
       await this.removeSlideMasters();
@@ -760,6 +767,7 @@ export default class Automizer implements IPresentationProps {
     if (this.params.removeExistingSlides) {
       await this.rootTemplate.truncate();
     }
+    await retargetCopiedSlideLinks(this.rootTemplate, this.content.slideLinks);
   }
 
   /**
@@ -807,6 +815,7 @@ export default class Automizer implements IPresentationProps {
    */
   async normalizePresentation(): Promise<void> {
     this.modify(ModifyPresentationHelper.normalizeSlideIds);
+    this.modify(removeStaleSlideReferences);
     this.modify(ModifyPresentationHelper.normalizeSlideMasterIds);
 
     if (this.params.cleanup) {

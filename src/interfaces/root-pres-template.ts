@@ -34,6 +34,8 @@ export interface RootPresTemplate extends ITemplate {
 
   incrementCounter(name: string): number;
 
+  initializeCounter(): Promise<void>;
+
   appendSlide(slide: ISlide): Promise<void>;
 
   appendMasterSlide(slideMaster: IMaster): Promise<void>;

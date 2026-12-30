@@ -19,7 +19,11 @@ import { TableInfo } from '../types/table-types';
 import IArchive from '../interfaces/iarchive';
 import { XmlTemplateHelper } from './xml-template-helper';
 import XmlPlaceholderHelper from './xml-placeholder-helper';
-import { FindElementMultiSelector } from '../types/types';
+import {
+  FindElementMultiSelector,
+  FindElementSelector,
+} from '../types/types';
+import { elementsByTagName, shapeProperties } from './xml-find';
 
 export const nsMain =
   'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -47,14 +51,14 @@ export class XmlSlideHelper {
    * @param {XmlDocument} slideXml - The slide XML document to be used by the helper.
    * @param params
    */
-  constructor(slideXml: XmlDocument, params: SlideHelperProps) {
+  constructor(slideXml: XmlDocument, params?: SlideHelperProps) {
     if (!slideXml) {
       throw Error('Slide XML is not defined');
     }
     this.slideXml = slideXml;
-    this.sourceArchive = params.sourceArchive;
-    this.slideNumber = params.slideNumber;
-    this.sourceLayoutId = params.sourceLayoutId;
+    this.sourceArchive = params?.sourceArchive;
+    this.slideNumber = params?.slideNumber;
+    this.sourceLayoutId = params?.sourceLayoutId;
   }
 
   getSlideCreationId(): number | undefined {
@@ -83,10 +87,21 @@ export class XmlSlideHelper {
    * Get an ElementInfo object for the target element on the slide.
    * @param selector
    */
-  async getElement(selector: string): Promise<ElementInfo> {
-    const shapeNode = XmlHelper.isElementCreationId(selector)
-      ? XmlHelper.findByCreationId(this.slideXml, selector)
-      : XmlHelper.findByName(this.slideXml, selector);
+  async getElement(selector: FindElementSelector): Promise<ElementInfo> {
+    const byId = (id: string) => XmlHelper.findByCreationId(this.slideXml, id);
+    let shapeNode: XmlElement;
+    if (typeof selector !== 'string') {
+      const { creationId, name, nameIdx } = selector;
+      shapeNode =
+        (creationId && byId(creationId)) ||
+        XmlHelper.findByName(this.slideXml, name, nameIdx);
+    } else if (XmlHelper.isElementCreationId(selector)) {
+      shapeNode = byId(selector);
+    } else {
+      // a creationId without braces, as getInfo() returns it
+      shapeNode =
+        XmlHelper.findByName(this.slideXml, selector) ?? byId(selector);
+    }
 
     return XmlSlideHelper.getElementInfo(shapeNode);
   }
@@ -104,9 +119,14 @@ export class XmlSlideHelper {
 
     try {
       const shapeNodes = this.getNamedElements(filterTags);
+      const nameIdx = this.getNameIndices();
       shapeNodes.forEach((shapeNode: XmlElement) => {
         elementInfo.push(
-          XmlSlideHelper.getElementInfo(shapeNode, layoutPlaceholders),
+          XmlSlideHelper.getElementInfo(
+            shapeNode,
+            layoutPlaceholders,
+            nameIdx.get(shapeNode),
+          ),
         );
       });
     } catch (error) {
@@ -117,6 +137,19 @@ export class XmlSlideHelper {
     }
 
     return elementInfo;
+  }
+
+  /** `getElementNameIdx()` of all shapes, in one walk over the slide. */
+  private getNameIndices(): Map<XmlElement, number> {
+    const indices = new Map<XmlElement, number>();
+    const seen = new Map<string, number>();
+    for (const nvPr of shapeProperties(this.slideXml)) {
+      const name = nvPr.getAttribute('name');
+      const index = seen.get(name) ?? 0;
+      seen.set(name, index + 1);
+      indices.set(nvPr.parentNode.parentNode as XmlElement, name ? index : 0);
+    }
+    return indices;
   }
 
   /**
@@ -145,8 +178,9 @@ export class XmlSlideHelper {
   static getElementInfo(
     slideElement: XmlElement,
     layoutPlaceholders?: PlaceholderInfo[],
+    nameIdx?: number,
   ): ElementInfo {
-    const selector = this.getSelector(slideElement);
+    const selector = this.getSelector(slideElement, nameIdx);
     const position = XmlSlideHelper.parseShapeCoordinates(slideElement);
     const type = XmlSlideHelper.getElementType(slideElement);
     const visualType = XmlSlideHelper.getElementVisualType(slideElement);
@@ -179,7 +213,8 @@ export class XmlSlideHelper {
 
   /**
    * Retrieves a list of all named elements on a slide. Automation requires at least a name.
-   * @param filterTags Use an array of strings to filter the output array
+   * @param filterTags Use an array of strings to filter the output array, with
+   * or without prefix (`p:sp`, `sp`)
    */
   getNamedElements(filterTags?: string[]): XmlElement[] {
     const skipTags = ['spTree'];
@@ -191,7 +226,9 @@ export class XmlSlideHelper {
       const parentTag = parentNode?.localName;
       if (
         !skipTags.includes(parentTag) &&
-        (!filterTags?.length || filterTags.includes(parentTag))
+        (!filterTags?.length ||
+          filterTags.includes(parentTag) ||
+          filterTags.includes(parentNode?.nodeName))
       ) {
         namedElements.push(parentNode);
       }
@@ -247,11 +284,17 @@ export class XmlSlideHelper {
         XmlSlideHelper.setParagraphProperties(pPr, paragraph);
       }
 
-      // Get all text runs in the paragraph
-      const runs = p.getElementsByTagName('a:r');
+      // Get all text runs and line breaks in the paragraph
+      const runs = elementsByTagName(p, '*').filter((el) =>
+        ['a:r', 'a:br'].includes(el.nodeName),
+      );
       const texts: string[] = [];
 
-      for (const run of Array.from(runs)) {
+      for (const run of runs) {
+        if (run.nodeName === 'a:br') {
+          texts.push('\n');
+          continue;
+        }
         XmlSlideHelper.setTextProperties(run, paragraph);
 
         // Get text content
@@ -259,16 +302,10 @@ export class XmlSlideHelper {
         for (const textElement of Array.from(textElements)) {
           texts.push(textElement.textContent || '');
         }
-
-        // Check if the next sibling after rPr is a line break
-        const nextSibling = run.nextSibling;
-        if (nextSibling && nextSibling.nodeName === 'a:br') {
-          texts.push(`\n`);
-        }
       }
 
       // Only add paragraphs that have text content
-      if (texts.length > 0) {
+      if (runs.some((run) => run.nodeName === 'a:r')) {
         paragraph.texts = texts;
         textParagraphs.push(paragraph);
       }
@@ -280,9 +317,11 @@ export class XmlSlideHelper {
   static setTextProperties(run: XmlElement, paragraph: TextParagraph) {
     const rPr = run.getElementsByTagName('a:rPr')[0];
     if (rPr) {
-      const isBold = rPr.getAttribute('b') === '1';
-      const isUnderlined = rPr.getAttribute('u');
-      const isItalic = rPr.getAttribute('i') === '1';
+      const isTrue = (name: string) =>
+        ['1', 'true'].includes(rPr.getAttribute(name));
+      const isBold = isTrue('b');
+      const isUnderlined = (rPr.getAttribute('u') || 'none') !== 'none';
+      const isItalic = isTrue('i');
       const fontSize = parseInt(rPr.getAttribute('sz') || '0') / 100; // Convert to points
 
       if (isBold) paragraph.isBold = true;
@@ -429,13 +468,11 @@ export class XmlSlideHelper {
 
     // Get all named elements from the slide
     const namedElements: XmlElement[] = [];
-    const nvPrs = spTree.getElementsByTagNameNS(nsMain, 'cNvPr');
+    const nvPrs = shapeProperties(spTree);
 
-    XmlHelper.modifyCollection(nvPrs, (nvPr: any) => {
-      const parentNode = nvPr.parentNode.parentNode;
-      const name = nvPr.getAttribute('name');
-      if (name === elementName) {
-        namedElements.push(parentNode);
+    nvPrs.forEach((nvPr) => {
+      if (nvPr.getAttribute('name') === elementName) {
+        namedElements.push(nvPr.parentNode.parentNode as XmlElement);
       }
     });
 
@@ -682,11 +719,15 @@ export class XmlSlideHelper {
    * Reconstruct the complete selector for a given xmlElement, including the
    * n-th occurance of the shape name on the current slide
    * @param slideElement
+   * @param knownNameIdx `getElementNameIdx()` of the element, if known
    */
-  static getSelector(slideElement: XmlElement): FindElementMultiSelector {
+  static getSelector(
+    slideElement: XmlElement,
+    knownNameIdx?: number,
+  ): FindElementMultiSelector {
     const creationId = XmlSlideHelper.getElementCreationId(slideElement, true);
     const nameIdx = !creationId
-      ? XmlSlideHelper.getElementNameIdx(slideElement)
+      ? (knownNameIdx ?? XmlSlideHelper.getElementNameIdx(slideElement))
       : 0;
 
     return {

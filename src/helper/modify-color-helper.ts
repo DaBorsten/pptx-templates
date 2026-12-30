@@ -8,6 +8,42 @@ import {
 } from '../types/xml-types';
 import { normalizeCssColor } from './css-style-parser';
 
+const FILL_TAGS = [
+  'a:noFill',
+  'a:solidFill',
+  'a:gradFill',
+  'a:blipFill',
+  'a:pattFill',
+  'a:grpFill',
+];
+
+/** What comes before the fill in `spPr` and `tcPr`; nothing does in `ln`. */
+const BEFORE_FILL_TAGS = [
+  'a:xfrm',
+  'a:custGeom',
+  'a:prstGeom',
+  'a:lnL',
+  'a:lnR',
+  'a:lnT',
+  'a:lnB',
+  'a:lnTlToBr',
+  'a:lnBlToTr',
+  'a:cell3D',
+];
+
+/** Elements with a fill of their own, next to that of a nested outline. */
+const FILL_CONTAINER =
+  /:(spPr|bgPr|tcPr|rPr|defRPr|endParaRPr|ln|lnL|lnR|lnT|lnB)$/;
+
+/** Charts whose series are lines: their color is that of the outline. */
+const LINE_CHART_TAGS = [
+  'c:lineChart',
+  'c:line3DChart',
+  'c:scatterChart',
+  'c:radarChart',
+  'c:stockChart',
+];
+
 export default class ModifyColorHelper {
   /**
    * Replaces or creates an <a:solidFill> Element.
@@ -19,19 +55,37 @@ export default class ModifyColorHelper {
       if (!color || !color.type || element?.getElementsByTagName === undefined)
         return;
 
-      ModifyColorHelper.normalizeColorObject(color);
+      color = ModifyColorHelper.normalizeColorObject(color);
 
-      const solidFills = element.getElementsByTagName('a:solidFill');
+      const ownFill = XmlHelper.getFirstDirectChild(element, FILL_TAGS);
+      const solidFills =
+        index || ModifyColorHelper.isColoredByOutline(element)
+          ? element.getElementsByTagName('a:solidFill')
+          : ownFill?.nodeName === 'a:solidFill'
+            ? [ownFill]
+            : [];
 
       if (!solidFills.length) {
+        const spPr = XmlHelper.getFirstDirectChild(element, ['p:spPr']);
+        if (spPr) {
+          // a whole shape without any fill
+          ModifyColorHelper.solidFill(color)(spPr);
+          return;
+        }
         const solidFill = new XmlElements(element, {
           color: color,
         }).solidFill();
 
-        if (element.firstChild && index && index === 0) {
-          element.insertBefore(solidFill, element.firstChild);
+        if (ownFill) {
+          element.replaceChild(solidFill, ownFill);
         } else {
-          element.appendChild(solidFill);
+          XmlHelper.insertInSchemaOrder(element, solidFill, [
+            ...BEFORE_FILL_TAGS,
+            ...(/:(rPr|defRPr|endParaRPr)$/.test(element.nodeName)
+              ? ['a:ln']
+              : []),
+            'a:solidFill',
+          ]);
         }
         return;
       }
@@ -54,6 +108,22 @@ export default class ModifyColorHelper {
       solidFill.appendChild(colorType);
     };
 
+  /**
+   * Whether a color belongs to a nested element: to the outline of a line
+   * chart's series or point, or to whatever is filled first in an element
+   * without a fill of its own, e.g. a whole shape.
+   */
+  private static isColoredByOutline(element: XmlElement): boolean {
+    if (!FILL_CONTAINER.test(element.nodeName)) return true;
+
+    const parent = element.parentNode;
+    const series = parent?.nodeName === 'c:dPt' ? parent.parentNode : parent;
+    return (
+      series?.nodeName === 'c:ser' &&
+      LINE_CHART_TAGS.includes(series.parentNode?.nodeName)
+    );
+  }
+
   static removeNoFill =
     () =>
     (element: XmlElement): void => {
@@ -67,17 +137,16 @@ export default class ModifyColorHelper {
    * Bring a Color value into the notation OOXML expects: `srgbClr` wants
    * 6-digit RRGGBB without a leading `#`. CSS notations (`#abc`, `rgb(…)`,
    * named colors) are converted; anything unconvertible falls back to the
-   * default gray rather than emitting an invalid attribute value.
+   * default gray rather than emitting an invalid attribute value. The object
+   * passed in is not changed.
    */
-  static normalizeColorObject = (color: Color) => {
+  static normalizeColorObject = (color: Color): Color => {
     if (color?.value === undefined || color.type !== 'srgbClr') {
       return color;
     }
 
     const normalized = normalizeCssColor(String(color.value));
-    color.value = normalized ?? 'CCCCCC';
-
-    return color;
+    return { ...color, value: normalized ?? 'CCCCCC' };
   };
 
   /**

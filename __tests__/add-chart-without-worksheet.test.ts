@@ -36,5 +36,6 @@ test('add charts with external data and mix with default charts', async () => {
 
   const result = await pres.write(`add-chart-without-worksheet.test.pptx`);
 
-  expect(result.charts).toBe(9);
+  // a removed chart is not copied once more
+  expect(result.charts).toBe(7);
 });

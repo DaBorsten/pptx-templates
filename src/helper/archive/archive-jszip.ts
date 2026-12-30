@@ -13,7 +13,7 @@ import { XmlDocument } from '../../types/xml-types';
 import path from 'path';
 import { readFastAsync, rememberWritten } from './jszip-fast-read';
 import { loadZip } from '../../extensions/limits';
-import { isXmlPart, notXml } from '../../extensions/limits/xml-part';
+import { decodeXml, isXmlPart, notXml } from '../../extensions/limits/xml-part';
 
 export default class ArchiveJszip extends Archive implements IArchive {
   archive: JSZip;
@@ -166,6 +166,10 @@ export default class ArchiveJszip extends Archive implements IArchive {
         xmlString = new TextDecoder().decode(buffer);
       } else {
         xmlString = (await this.read(file, 'string')) as string;
+      }
+      // a UTF-16 byte order mark, read as UTF-8
+      if (xmlString.startsWith('\ufffd')) {
+        xmlString = decodeXml((await this.read(file, 'nodebuffer')) as Buffer);
       }
 
       if (!(await isXmlPart(this.archive.files[file]))) throw notXml(file);

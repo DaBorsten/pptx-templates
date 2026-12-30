@@ -39,6 +39,8 @@ type BlockContext = {
    * margin applies.
    */
   listRoot?: number;
+  /** Inside a <pre>: whitespace and line breaks are kept */
+  pre?: boolean;
 };
 
 /** The paragraph currently being filled. */
@@ -214,7 +216,16 @@ export class HtmlToMultiTextHelper {
    */
   private walk(node: Node, block: BlockContext, inline: TextStyle): void {
     if (node.nodeType === Node.TEXT_NODE) {
-      this.appendText(node.textContent || '', block, inline);
+      const startsPre =
+        !node.previousSibling &&
+        node.parentNode?.nodeName.toLowerCase() === 'pre';
+      const text = node.textContent || '';
+      // a line break right after <pre> is not part of the text
+      this.appendText(
+        startsPre ? text.replace(/^\r?\n/, '') : text,
+        block,
+        inline,
+      );
       return;
     }
 
@@ -339,6 +350,7 @@ export class HtmlToMultiTextHelper {
       ...context,
       blockStyle,
       margin: context.margin || MARGIN_TAGS.includes(tagName),
+      pre: context.pre || tagName === 'pre',
     };
   }
 
@@ -527,13 +539,27 @@ export class HtmlToMultiTextHelper {
   /**
    * Append text to the open paragraph, applying CSS whitespace collapsing:
    * runs of whitespace become a single space, and a space is dropped at the
-   * start of a paragraph. `&nbsp;` (U+00A0) is not whitespace and survives.
+   * start of a line and after another space. `&nbsp;` (U+00A0) is not
+   * whitespace and survives. `<pre>` keeps its whitespace.
    */
   private appendText(
     text: string,
     block: BlockContext,
     inline: TextStyle,
   ): void {
+    if (block.pre) {
+      text.split(/\r\n|[\r\n]/).forEach((line, index) => {
+        if (index > 0) this.appendBreak(block, inline);
+        if (line === '') return;
+        this.openParagraph(block);
+        this.open.runs.push({
+          text: line,
+          style: this.runStyle(block, inline),
+        });
+      });
+      return;
+    }
+
     const collapsed = text.replace(/[ \t\r\n\f]+/g, ' ');
 
     if (collapsed === '') {
@@ -547,8 +573,10 @@ export class HtmlToMultiTextHelper {
 
     this.openParagraph(block);
 
-    const isParagraphStart = this.open.runs.length === 0;
-    const text_ = isParagraphStart ? collapsed.replace(/^ /, '') : collapsed;
+    const previous = this.open.runs[this.open.runs.length - 1];
+    const dropsSpace =
+      !previous || previous.break || previous.text.endsWith(' ');
+    const text_ = dropsSpace ? collapsed.replace(/^ /, '') : collapsed;
 
     if (text_ === '') {
       return;

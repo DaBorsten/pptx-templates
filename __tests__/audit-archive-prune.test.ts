@@ -190,3 +190,110 @@ describe('renderDeck keeps parts in use', () => {
     }
   });
 });
+
+describe('slide links outside the slides', () => {
+  const LINK =
+    '<a:hlinkClick r:id="rId900" action="ppaction://hlinksldjump"/>';
+  const text = (zip: JSZip, name: string) => zip.file(name).async('string');
+  const relsOf = (part: string) => part.replace(/([^/]+)$/, '_rels/$1.rels');
+  const link = async (zip: JSZip, part: string, target: string) => {
+    const file = relsOf(part);
+    const xml = zip.file(file)
+      ? await text(zip, file)
+      : '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+    zip.file(
+      file,
+      xml.replace(
+        '</Relationships>',
+        `${relation('rId900', 'slide', target)}</Relationships>`,
+      ),
+    );
+  };
+  const onShape = async (zip: JSZip, part: string, target: string) => {
+    const xml = await text(zip, part);
+    const linked = xml.replace(
+      /<p:cNvPr id="([2-9]|\d\d+)"([^>]*?)\/>/,
+      `<p:cNvPr id="$1"$2>${LINK}</p:cNvPr>`,
+    );
+    expect(linked).not.toBe(xml);
+    zip.file(part, linked);
+    await link(zip, part, target);
+  };
+  const VIEW = 'ppt/viewProps.xml';
+  const LAYOUT = 'ppt/slideLayouts/slideLayout1.xml';
+  const MASTER = 'ppt/slideMasters/slideMaster1.xml';
+  const places: Record<string, (zip: JSZip) => Promise<string>> = {
+    layout: async (zip) => {
+      await onShape(zip, LAYOUT, '../slides/slide2.xml');
+      return LAYOUT;
+    },
+    'master, absolute target': async (zip) => {
+      await onShape(zip, MASTER, '/ppt/slides/slide2.xml');
+      return MASTER;
+    },
+    'layout, type with a character reference': async (zip) => {
+      await onShape(zip, LAYOUT, '../slides/slide2.xml');
+      const rels = await text(zip, relsOf(LAYOUT));
+      const encoded = rels.replace(/\/slide"/, '/&#x73;lide"');
+      expect(encoded).not.toBe(rels);
+      zip.file(relsOf(LAYOUT), encoded);
+      return LAYOUT;
+    },
+    'outline view': async (zip) => {
+      const xml = await text(zip, VIEW);
+      const outline = xml.replace(
+        '</p:slideViewPr>',
+        '</p:slideViewPr><p:outlineViewPr><p:cViewPr><p:scale><a:sx n="33" d="100"/><a:sy n="33" d="100"/></p:scale><p:origin x="0" y="0"/></p:cViewPr><p:sldLst><p:sld r:id="rId900" collapse="1"/></p:sldLst></p:outlineViewPr>',
+      );
+      expect(outline).not.toBe(xml);
+      zip.file(VIEW, outline);
+      await link(zip, VIEW, 'slides/slide2.xml');
+      return VIEW;
+    },
+  };
+
+  test.each(Object.keys(places))('%s', async (place) => {
+    const zip = await JSZip.loadAsync(
+      fs.readFileSync(
+        path.join(__dirname, 'pptx-templates', 'threeSlidePres.pptx'),
+      ),
+    );
+    const slide2 = await text(zip, 'ppt/slides/slide2.xml');
+    zip.file(
+      'ppt/slides/slide2.xml',
+      slide2.replace(/<a:t>[^<]*<\/a:t>/, '<a:t>INTERNAL {{v}}</a:t>'),
+    );
+    const part = await places[place](zip);
+    const template = await zip.generateAsync({ type: 'nodebuffer' });
+    const render = async (slides: number[]) =>
+      JSZip.loadAsync(await renderDeck(template, { v: 'x' }, { slides }));
+
+    // slide 2 left out: neither the slide nor the link
+    const without = await render([1]);
+    expect(
+      names(without).filter((name) => /^ppt\/slides\/[^/]+$/.test(name)),
+    ).toHaveLength(1);
+    expect(await text(without, part)).not.toContain('rId900');
+    expect(await text(without, relsOf(part))).not.toContain('rId900');
+
+    // the link goes to the rendered copy
+    const both = await render([1, 2]);
+    const linked = (await text(both, part)).includes('rId900');
+    // the outline view may lose its list instead
+    expect(linked || part === VIEW).toBe(true);
+    const target = /Id="rId900"[^>]*Target="\/([^"]+)"/.exec(
+      await text(both, relsOf(part)),
+    )?.[1];
+    expect(!!target).toBe(linked);
+    if (linked) {
+      // the value may be in a run of its own
+      const xml = await text(both, target);
+      expect(
+        [...xml.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => m[1]).join(''),
+      ).toContain('INTERNAL x');
+    }
+    expect(
+      names(both).filter((name) => /^ppt\/slides\/[^/]+$/.test(name)),
+    ).toHaveLength(2);
+  });
+});

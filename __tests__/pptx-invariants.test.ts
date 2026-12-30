@@ -94,7 +94,7 @@ test('detects a part that is not well-formed XML', async () => {
   ).toBe(true);
 });
 
-test('reports stale unreferenced relationships as known issues, not errors', async () => {
+test('rejects a relationship to a missing part that nothing refers to', async () => {
   const archive = await loadTemplate();
   const relsPath = 'ppt/slides/_rels/slide1.xml.rels';
   const rels = await archive.file(relsPath).async('text');
@@ -108,10 +108,8 @@ test('reports stale unreferenced relationships as known issues, not errors', asy
     ),
   );
 
-  const { errors, knownIssues } = await checkPptxInvariants(
-    await toBuffer(archive),
-  );
+  const { errors } = await checkPptxInvariants(await toBuffer(archive));
 
-  expect(errors).toEqual([]);
-  expect(knownIssues.some((issue) => issue.includes('rIdStale'))).toBe(true);
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toContain('rIdStale');
 });

@@ -21,9 +21,22 @@ import {
 export type FlowHost = {
   /**
    * Renders a detached copy of a text body in which `flow()` returns
-   * `entries`, without side effects on the slide; returns its paragraphs.
+   * `entries`, without side effects on the slide; returns its paragraphs
+   * (none if nothing is left of the template). `page` (0-based): the slide
+   * it is measured for, which `flowPage` gives. `starts` gets the index
+   * of the first paragraph of each entry, nothing if they are not known.
    */
-  renderCopy(body: XmlElement, entries: unknown[]): Promise<XmlElement[]>;
+  renderCopy(
+    body: XmlElement,
+    entries: unknown[],
+    page: number,
+    starts?: number[],
+  ): Promise<XmlElement[]>;
+  /**
+   * What the text of a box can depend on besides its entries: the slide
+   * (`flowPage`), the place of an entry in the box (`$idx`, a counter).
+   */
+  dependsOn(body: XmlElement): { page: boolean; place: boolean };
   /**
    * Boxes with the same key render and measure alike, so they share one
    * measurement; undefined measures the box by itself.
@@ -60,17 +73,200 @@ type Box = {
   body: XmlElement;
   name: string;
   geometry: BoxGeometry;
+  /** Its text on a slide (page). */
+  on(page: number): Promise<Measured>;
+};
+
+/** The text of a box on one page. */
+type Measured = {
   /** Paragraphs that are not part of the loop, before and after it. */
   head: Stack;
   tail: Stack;
-  /** Paragraphs of each entry. */
-  entries: Stack[];
-  /** false: `{ measure: false }`, entries are counted only. */
-  measured: boolean;
+  /** Paragraphs of an entry behind those in the box, `taken`. */
+  entry(index: number, taken: number[]): Promise<Stack>;
+  /**
+   * All paragraphs with these entries in the box, if where an entry stands
+   * matters (`$idx`, a counter); else undefined, the sum is exact.
+   */
+  exact(indexes: number[]): Promise<Stack | undefined>;
 };
 
-/** What measuring a box yields, shared by boxes with the same measureKey. */
-type Measurement = Pick<Box, 'head' | 'tail' | 'entries'>;
+const NOTHING = stackOf([]);
+
+/** `{ measure: false }`: entries are counted only. */
+const UNMEASURED: Measured = {
+  head: NOTHING,
+  tail: NOTHING,
+  entry: async () => NOTHING,
+  exact: async () => undefined,
+};
+
+/**
+ * Measures the text of a box, each entry when it is needed: a list spreads
+ * over many pages, and most of its entries are never tried on most of them.
+ */
+class Measurement implements Measured {
+  head = NOTHING;
+  tail = NOTHING;
+  private fixed: XmlElement[] = [];
+  /** Paragraphs of `fixed` before the loop; unknown until an entry shows. */
+  private split?: number;
+  private readonly firsts = new Map<
+    number,
+    { stack: Stack; paragraphs: number }
+  >();
+  private readonly others = new Map<number, Stack>();
+  /** Entries rendered together, each measured at its place in the box. */
+  private run?: { indexes: number[]; stacks: Stack[] };
+  /** How many entries to render together: as many as the last box took. */
+  private runLength = 8;
+
+  constructor(
+    private readonly name: string,
+    private readonly list: unknown[],
+    /** The text of an entry depends on its place in the box. */
+    private readonly place: boolean,
+    private readonly render: (
+      entries: unknown[],
+      starts?: number[],
+    ) => Promise<XmlElement[]>,
+    private readonly measure: (paragraphs: XmlElement[]) => Stack,
+  ) {}
+
+  static async open(
+    ...args: ConstructorParameters<typeof Measurement>
+  ): Promise<Measurement> {
+    const measurement = new Measurement(...args);
+    // Without entries: the paragraphs around the loop
+    measurement.fixed = await measurement.render([]);
+    measurement.head = measurement.measure(measurement.fixed);
+    return measurement;
+  }
+
+  async entry(index: number, taken: number[]): Promise<Stack> {
+    if (!taken.length || !this.place) {
+      return (await this.first(index)).stack;
+    }
+    const inRun = await this.fromRun(index, taken);
+    if (inRun) return inRun;
+    const [first] = taken;
+    let stack = this.others.get(index);
+    if (!stack) {
+      // What it adds behind another entry, such as a line between the two
+      const { paragraphs } = await this.first(first);
+      const both = await this.render([this.list[first], this.list[index]]);
+      stack = this.measure(this.loopOf(both).slice(paragraphs));
+      this.others.set(index, stack);
+    }
+    return stack;
+  }
+
+  async exact(indexes: number[]): Promise<Stack | undefined> {
+    if (!this.place) return undefined;
+    this.runLength = Math.max(8, indexes.length + 1);
+    // Text behind the loop can depend on the number of entries
+    if (this.split === this.fixed.length && this.isRun(indexes, true)) {
+      return this.run.stacks
+        .slice(0, indexes.length)
+        .reduce(joinStacks, this.head);
+    }
+    return this.measure(await this.render(indexes.map((i) => this.list[i])));
+  }
+
+  private isRun(indexes: number[], measured = false): boolean {
+    const { run } = this;
+    return (
+      !!run &&
+      (!measured || run.stacks.length >= indexes.length) &&
+      indexes.every((i, at) => run.indexes[at] === i)
+    );
+  }
+
+  /**
+   * The entry at its place, rendered together with `taken` and the entries
+   * that follow. Undefined behind an entry that was left out: rendering all
+   * of `taken` again for each of those would take quadratic time.
+   */
+  private async fromRun(
+    index: number,
+    taken: number[],
+  ): Promise<Stack | undefined> {
+    const at = taken.length;
+    if (at === 1 ? this.run?.indexes[0] !== taken[0] : this.isRunEnd(taken)) {
+      const length = Math.max(this.runLength, 2 * at);
+      const indexes = [...taken];
+      for (let i = index; i < this.list.length && indexes.length < length;) {
+        indexes.push(i++);
+      }
+      this.run = await this.measureRun(indexes);
+    }
+    return this.isRun(taken) && this.run.indexes[at] === index
+      ? this.run.stacks[at]
+      : undefined;
+  }
+
+  private isRunEnd(taken: number[]): boolean {
+    return this.run?.indexes.length === taken.length && this.isRun(taken);
+  }
+
+  private async measureRun(indexes: number[]): Promise<Measurement['run']> {
+    const starts: number[] = [];
+    const rendered = await this.render(
+      indexes.map((i) => this.list[i]),
+      starts,
+    );
+    this.loopOf(rendered);
+    if (starts.length !== indexes.length || starts[0] !== this.split) {
+      // not tried again for this box: entries are measured in pairs
+      return { indexes: [indexes[0], -1], stacks: [] };
+    }
+    const end = rendered.length - (this.fixed.length - this.split);
+    const stacks = starts.map((start, i) =>
+      this.measure(rendered.slice(start, starts[i + 1] ?? end)),
+    );
+    return { indexes, stacks };
+  }
+
+  private async first(index: number) {
+    let first = this.firsts.get(index);
+    if (!first) {
+      const loop = this.loopOf(await this.render([this.list[index]]));
+      first = { stack: this.measure(loop), paragraphs: loop.length };
+      this.firsts.set(index, first);
+    }
+    return first;
+  }
+
+  /** The loop's output: it sits between a common head and a common tail. */
+  private loopOf(rendered: XmlElement[]): XmlElement[] {
+    const { fixed } = this;
+    if (this.split === undefined) {
+      const fixedXml = fixed.map(serializeXml);
+      const renderedXml = rendered.map(serializeXml);
+      const added = rendered.length - fixed.length;
+      const split = Array.from({ length: fixed.length + 1 }, (_, k) => k).find(
+        (k) =>
+          added >= 0 &&
+          fixedXml.every((x, i) => renderedXml[i < k ? i : i + added] === x),
+      );
+      if (split === undefined) {
+        throw new Error(
+          `flow(): in "${this.name}", put {{FOR …}} and {{END-FOR}} into ` +
+            'paragraphs of their own, around whole paragraphs',
+        );
+      }
+      // An entry that renders nothing does not show where the loop is
+      if (!added) return [];
+      this.split = split;
+      this.head = this.measure(fixed.slice(0, split));
+      this.tail = this.measure(fixed.slice(split));
+    }
+    return rendered.slice(
+      this.split,
+      rendered.length - (fixed.length - this.split),
+    );
+  }
+}
 
 /**
  * Boxes that take the same entries: the flow boxes of one list inside one
@@ -105,7 +301,8 @@ export type FlowPlan = {
  * Measuring a list takes most of the time of `flow()`. A cache passed as
  * `flowCache` to every render of one template slide (`countFlowPages` and
  * the `flowPage` copies) lets them share one measurement. A render whose
- * boxes, limits, text around the loop or list differ measures again. Use
+ * boxes, limits, text around the loop or list differ measures again; what
+ * `flowPage` changes is part of the one measurement. Use
  * one cache per template slide and set of data.
  */
 export class FlowCache {
@@ -261,7 +458,11 @@ const toSlide = (
   return { x, y };
 };
 
-/** A `flow(…)` call: its argument as written, and without whitespace. */
+/** String literals of an expression, the last one possibly not closed. */
+const STRINGS =
+  /'(?:\\[\s\S]|[^'\\])*(?:'|\\?$)|"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|`(?:\\[\s\S]|[^`\\])*(?:`|\\?$)/g;
+
+/** A `flow(…)` call: its argument as written, and without extra whitespace. */
 export type FlowCall = {
   source: string;
   key: string;
@@ -269,6 +470,17 @@ export type FlowCall = {
   limit?: string;
   /** Source of the third argument, such as `{ measure: false }`. */
   options?: string;
+};
+
+/** `source` without the whitespace that is not part of a string. */
+const keyOf = (source: string): string => {
+  let key = '';
+  let end = 0;
+  for (const { 0: string, index } of source.matchAll(STRINGS)) {
+    key += source.slice(end, index).replace(/\s+/g, '') + string;
+    end = index + string.length;
+  }
+  return key + source.slice(end).replace(/\s+/g, '');
 };
 
 /**
@@ -282,20 +494,18 @@ export const flowArguments = (
   nested = true,
 ): FlowCall[] => {
   const args: FlowCall[] = [];
+  if (!text.includes(name)) return args;
   const pattern = new RegExp(`(^|[^\\w$.])${name}\\s*\\(`, 'g');
-  while (pattern.exec(text)) {
+  // What is in quotes is text: "Cash flow (EUR)" is no call
+  const code = text.replace(STRINGS, (string) => '"'.repeat(string.length));
+  while (pattern.exec(code)) {
     let depth = 1;
     let i = pattern.lastIndex;
     const start = i;
-    let quote = '';
     const commas: number[] = [];
-    for (; i < text.length && depth > 0; i++) {
-      const c = text[i];
-      if (quote) {
-        if (c === '\\') i++;
-        else if (c === quote) quote = '';
-      } else if (c === "'" || c === '"' || c === '`') quote = c;
-      else if (c === '(' || c === '[' || c === '{') depth++;
+    for (; i < code.length && depth > 0; i++) {
+      const c = code[i];
+      if (c === '(' || c === '[' || c === '{') depth++;
       else if (c === ')' || c === ']' || c === '}') depth--;
       else if (c === ',' && depth === 1) commas.push(i);
     }
@@ -311,7 +521,7 @@ export const flowArguments = (
         : '';
     args.push({
       source,
-      key: source.replace(/\s+/g, ''),
+      key: keyOf(source),
       ...(limit ? { limit } : {}),
       ...(options ? { options } : {}),
     });
@@ -328,11 +538,12 @@ const shapeName = (body: XmlElement): string => {
   return cNvPr?.getAttribute('name') || 'text box';
 };
 
-const textOf = (paragraph: XmlElement): string =>
-  Array.from(
-    { length: paragraph.getElementsByTagName('a:t').length },
-    (_, i) => paragraph.getElementsByTagName('a:t')[i].textContent,
-  ).join('');
+type Measurements = Map<
+  number | 'all',
+  Map<string | XmlElement, Promise<Measurement>>
+>;
+
+type PageLimits = (page: number) => Promise<Map<XmlElement, number>>;
 
 /**
  * Distributes the entries of a list over the text boxes that call
@@ -350,7 +561,6 @@ export class TextFlow {
   private readonly plans = new Map<string, Promise<FlowPlan>>();
   private readonly resolved = new Map<string, FlowPlan>();
   private readonly fonts: FontRegistry;
-  private readonly serializer = { serializeToString: serializeXml };
 
   constructor(
     boxes: Map<XmlElement, string>,
@@ -380,7 +590,8 @@ export class TextFlow {
   async prepare(
     key: string,
     list: unknown,
-    limits = new Map<XmlElement, number>(),
+    /** The number of entries per box, which can differ per page. */
+    limits: PageLimits = async () => new Map(),
     /** Boxes of `flow(list, n, { measure: false })`. */
     unmeasured = new Set<XmlElement>(),
   ): Promise<void> {
@@ -504,12 +715,10 @@ export class TextFlow {
   /** The shape of a box and the transforms of the groups around it. */
   private fingerprint(body: XmlElement): string {
     const shape = body.parentNode as XmlElement;
-    const parts = [this.serializer.serializeToString(shape)];
+    const parts = [serializeXml(shape)];
     for (let group = groupOf(shape); group; group = groupOf(group)) {
       const properties = childOf(group, 'p:grpSpPr');
-      parts.push(
-        properties ? this.serializer.serializeToString(properties) : '',
-      );
+      parts.push(properties ? serializeXml(properties) : '');
     }
     return parts.join('\n');
   }
@@ -521,25 +730,26 @@ export class TextFlow {
   private async plan(
     key: string,
     list: unknown[],
-    limits: Map<XmlElement, number>,
+    limits: PageLimits,
     unmeasured: Set<XmlElement>,
   ): Promise<FlowPlan> {
     const cache = this.options.flowCache;
     if (!cache) return this.computePlan(key, list, limits, unmeasured);
 
     // Everything the distribution depends on, besides the entries: the
-    // boxes, their limits and the paragraphs around the loop, which can
-    // differ from copy to copy ({{IF flowPage > 1}}…)
+    // boxes, their limits and the paragraphs around the loop. Those of the
+    // first page, for every copy: all of them have to share one plan
     const parts = [key];
+    const limitOf = await limits(0);
     for (const body of this.bodiesOf(key)) {
       const measured = !unmeasured.has(body);
-      const fixed = measured ? await this.host.renderCopy(body, []) : [];
+      const fixed = measured ? await this.host.renderCopy(body, [], 0) : [];
       parts.push(
         String(this.indexes.get(body)),
-        String(limits.get(body) ?? ''),
+        String(limitOf.get(body) ?? ''),
         String(measured),
         this.fingerprints.get(body),
-        ...fixed.map((p) => this.serializer.serializeToString(p)),
+        ...fixed.map((p) => serializeXml(p)),
       );
     }
     const signature = parts.join('\n');
@@ -554,76 +764,123 @@ export class TextFlow {
   private async computePlan(
     key: string,
     list: unknown[],
-    limits: Map<XmlElement, number>,
+    limits: PageLimits,
     unmeasured: Set<XmlElement>,
   ): Promise<FlowPlan> {
     const bodies = this.bodiesOf(key);
     const styles = await this.host.styles();
-    const boxes: Box[] = [];
-    const measurements = new Map<string, Measurement>();
-    for (const body of bodies) {
-      boxes.push(
-        unmeasured.has(body)
-          ? this.unmeasuredBox(body, styles, limits)
-          : await this.measureBox(body, list, styles, measurements),
-      );
-    }
-
+    /** Per page, by measureKey: boxes that are the same share one. */
+    const measurements: Measurements = new Map();
+    let limitOf = await limits(0);
+    const boxes = bodies.map((body) =>
+      unmeasured.has(body)
+        ? this.unmeasuredBox(body, styles, limitOf)
+        : this.measuredBox(body, list, styles, measurements),
+    );
     const slots = this.slotsOf(boxes);
+    const perPage = bodies.some((body) => this.host.dependsOn(body).page);
 
-    // In a card, the part of an entry has to fit into every box
-    const fits = (slot: Slot, filled: Stack[], entry: number) =>
-      slot.boxes.every(
-        (box, b) =>
-          !box.measured ||
-          stackHeight(
-            joinStacks(joinStacks(filled[b], box.entries[entry]), box.tail),
-          ) <=
-            box.geometry.height + TOLERANCE,
-      );
-    const headsOf = (slot: Slot) => slot.boxes.map((box) => box.head);
+    /**
+     * The entries in each box of `slot` with `entry` below `filled`;
+     * undefined if it does not fit. In a card, the part of an entry has to
+     * fit into every box.
+     */
+    const add = async (
+      slot: Slot,
+      page: number,
+      entry: number,
+      taken: number[] = [],
+      filled?: Stack[],
+    ): Promise<Stack[] | undefined> => {
+      const result: Stack[] = [];
+      for (const [b, box] of slot.boxes.entries()) {
+        const text = await box.on(page);
+        const part = await text.entry(entry, taken);
+        const entries = filled ? joinStacks(filled[b], part) : part;
+        const all = joinStacks(joinStacks(text.head, entries), text.tail);
+        if (stackHeight(all) > box.geometry.height + TOLERANCE) {
+          return undefined;
+        }
+        result.push(entries);
+      }
+      return result;
+    };
+    /** How many of `taken` fit once each is measured at its place. */
+    const fitting = async (slot: Slot, page: number, taken: number[]) => {
+      const fits = async (n: number) => {
+        for (const box of slot.boxes) {
+          const all = await (await box.on(page)).exact(taken.slice(0, n));
+          if (all && stackHeight(all) > box.geometry.height + TOLERANCE) {
+            return false;
+          }
+        }
+        return true;
+      };
+      let good = Math.min(1, taken.length);
+      let bad = taken.length + 1;
+      for (let n = taken.length; good + 1 < bad; n = (good + bad) >> 1) {
+        if (await fits(n)) good = n;
+        else bad = n;
+      }
+      return good;
+    };
+    /**
+     * Whether an entry fits into an empty slot of `page`, or of the next one
+     * if the text around the loop can leave more room there.
+     */
+    const placeable = async (entry: number, page: number) => {
+      for (const p of perPage ? [page, page + 1] : [page]) {
+        for (const slot of slots) if (await add(slot, p, entry)) return true;
+      }
+      return false;
+    };
+
     const pages: Map<number, number[]>[] = [];
     const ends: number[] = [];
     const unplaced: number[] = [];
     let next = 0;
-    /** Leaves out the next entries as long as they fit into no empty slot. */
-    const skipUnplaceable = () => {
-      while (
-        next < list.length &&
-        !slots.some((slot) => fits(slot, headsOf(slot), next))
-      ) {
-        unplaced.push(next++);
-      }
-    };
     // Fill the slots, then the same slots on the next slide, … until all
-    // entries are placed. Each slide takes one at least: the next entry fits
-    // into an empty slot.
-    skipUnplaceable();
+    // entries are placed. The next entry fits into an empty slot of a slide,
+    // or of the one after it: two slides take one at least.
     do {
-      const page = new Map<number, number[]>();
+      const page = pages.length;
+      if (perPage && page) {
+        limitOf = await limits(page);
+        measurements.delete(page - 1);
+      }
+      const onPage = new Map<number, number[]>();
       for (const slot of slots) {
         const taken: number[] = [];
-        let filled = headsOf(slot);
+        let filled: Stack[] | undefined;
         const limit = Math.min(
-          ...slot.boxes.map((b) => limits.get(b.body) ?? Infinity),
+          ...slot.boxes.map((b) => limitOf.get(b.body) ?? Infinity),
         );
         while (next < list.length && taken.length < limit) {
-          // an entry too large for this slot tries the next one
-          if (!fits(slot, filled, next)) break;
-          const entry = next++;
-          taken.push(entry);
-          filled = slot.boxes.map((box, b) =>
-            box.measured
-              ? joinStacks(filled[b], box.entries[entry])
-              : filled[b],
-          );
-          skipUnplaceable();
+          const more = await add(slot, page, next, taken, filled);
+          if (more) {
+            filled = more;
+            taken.push(next++);
+          } else if (await placeable(next, page)) {
+            break; // too large for this slot: tries the next one
+          } else {
+            unplaced.push(next++);
+          }
+        }
+        const count = await fitting(slot, page, taken);
+        if (count < taken.length) {
+          next = taken[count];
+          taken.length = count;
+          while (unplaced[unplaced.length - 1] > next) unplaced.pop();
         }
         slot.boxes.forEach((box) =>
-          page.set(this.indexes.get(box.body), taken),
+          onPage.set(this.indexes.get(box.body), taken),
         );
       }
-      pages.push(page);
+      // No slide more for entries that fit nowhere
+      while (next < list.length && !(await placeable(next, page + 1))) {
+        unplaced.push(next++);
+      }
+      pages.push(onPage);
       ends.push(next);
     } while (next < list.length);
 
@@ -704,21 +961,20 @@ export class TextFlow {
     return {
       body,
       name,
-      geometry: geometry ?? { x: 0, y: 0, width: 0, height: 0 },
-      head: stackOf([]),
-      tail: stackOf([]),
-      entries: [],
-      measured: false,
+      geometry: {
+        ...(geometry ?? { x: 0, y: 0, width: 0 }),
+        height: Infinity,
+      },
+      on: async () => UNMEASURED,
     };
   }
 
-  private async measureBox(
+  private measuredBox(
     body: XmlElement,
     list: unknown[],
     slide: SlideStyles,
-    /** Measurements of this list so far, by measureKey. */
-    measurements: Map<string, Measurement>,
-  ): Promise<Box> {
+    measurements: Measurements,
+  ): Box {
     const name = shapeName(body);
     const styles = new ShapeStyles(
       body.parentNode as XmlElement,
@@ -738,83 +994,37 @@ export class TextFlow {
         `flow(): "${name}" has ${unsupported}, which flow() cannot measure`,
       );
 
-    const key = this.host.measureKey?.(body);
-    const known = key === undefined ? undefined : measurements.get(key);
-    if (known) return { body, name, geometry, ...known, measured: true };
-
+    const key = this.host.measureKey?.(body) ?? body;
+    const depends = this.host.dependsOn(body);
     const measure = (paragraphs: XmlElement[]) =>
       stackOf(
         styles
           .paragraphs(paragraphs)
           .map((p) => measureParagraph(p, geometry.width)),
       );
-    const xml = (p: XmlElement) => this.serializer.serializeToString(p);
-
-    // Without entries: the paragraphs around the loop
-    let fixed = await this.host.renderCopy(body, []);
-    const isBlank = (paragraphs: XmlElement[]) =>
-      paragraphs.length === 1 && !textOf(paragraphs[0]).trim();
-    // A body left empty keeps one empty paragraph, which is not there once
-    // entries are in. A blank line of the template or the data looks the
-    // same, but only that one adds up when an entry is rendered twice.
-    const maybeEmpty = isBlank(fixed);
-
-    const head: XmlElement[] = [];
-    const tail: XmlElement[] = [];
-    const entries: Stack[] = [];
-    let split: number | undefined;
-    for (const entry of list) {
-      const rendered = await this.host.renderCopy(body, [entry]);
-      if (maybeEmpty && (split === undefined || isBlank(rendered))) {
-        const twice = await this.host.renderCopy(body, [entry, entry]);
-        const added = twice.length - rendered.length;
-        if (!added) {
-          entries.push(stackOf([]));
-          continue;
-        }
-        if (split === undefined && rendered.length === added) fixed = [];
-      }
-      // the loop's output sits between a common head and a common tail
-      if (split === undefined) {
-        const fixedXml = fixed.map(xml);
-        const renderedXml = rendered.map(xml);
-        for (let k = 0; k <= fixed.length; k++) {
-          const headMatches = fixedXml
-            .slice(0, k)
-            .every((x, i) => renderedXml[i] === x);
-          const tailLength = fixed.length - k;
-          const tailMatches = fixedXml
-            .slice(k)
-            .every(
-              (x, i) => renderedXml[rendered.length - tailLength + i] === x,
-            );
-          if (headMatches && tailMatches && rendered.length >= fixed.length) {
-            split = k;
-            break;
-          }
-        }
-        if (split === undefined) {
-          throw new Error(
-            `flow(): in "${name}", put {{FOR …}} and {{END-FOR}} into ` +
-              'paragraphs of their own, around whole paragraphs',
+    return {
+      body,
+      name,
+      geometry,
+      on: (page) => {
+        const shared = depends.page ? page : 'all';
+        if (!measurements.has(shared)) measurements.set(shared, new Map());
+        const known = measurements.get(shared);
+        if (!known.has(key)) {
+          known.set(
+            key,
+            Measurement.open(
+              name,
+              list,
+              depends.place,
+              (entries, starts) =>
+                this.host.renderCopy(body, entries, page, starts),
+              measure,
+            ),
           );
         }
-        head.push(...fixed.slice(0, split));
-        tail.push(...fixed.slice(split));
-      }
-      entries.push(
-        measure(
-          rendered.slice(split, rendered.length - (fixed.length - split)),
-        ),
-      );
-    }
-
-    const measurement: Measurement = {
-      head: measure(head),
-      tail: measure(tail),
-      entries,
+        return known.get(key);
+      },
     };
-    if (key !== undefined) measurements.set(key, measurement);
-    return { body, name, geometry, ...measurement, measured: true };
   }
 }

@@ -49,12 +49,13 @@ export type RenderDeckOptions = RenderTemplateOptions & {
   untrustedTemplate?: boolean | UntrustedTemplateOptions;
 };
 
+// not instanceof: an ArrayBuffer may come from another realm (an iframe)
 const toBuffer = (pptx: Buffer | Uint8Array | ArrayBuffer): Buffer =>
   Buffer.isBuffer(pptx)
     ? pptx
-    : pptx instanceof ArrayBuffer
-      ? Buffer.from(pptx)
-      : Buffer.from(pptx.buffer, pptx.byteOffset, pptx.byteLength);
+    : ArrayBuffer.isView(pptx)
+      ? Buffer.from(pptx.buffer, pptx.byteOffset, pptx.byteLength)
+      : Buffer.from(pptx);
 
 type DeckSlide = {
   number: number;

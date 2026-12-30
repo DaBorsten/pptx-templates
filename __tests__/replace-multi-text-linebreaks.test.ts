@@ -57,7 +57,7 @@ test('setMultiText converts soft line breaks into <a:br/>', async () => {
   // Only size/color are inherited from the template: the italics of the
   // template's first run are a property of that text, not of the shape
   // (see ROADMAP, HTML -> text track, `extractDefaultStyle`).
-  expect(xml).toContain('<a:br><a:rPr sz="2000"/></a:br>');
+  expect(xml).toContain('<a:br><a:rPr sz="2000"><a:solidFill><a:schemeClr val="accent6"/></a:solidFill></a:rPr></a:br>');
 });
 
 test('setMultiText keeps a hyperlink across a soft line break', async () => {

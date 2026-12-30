@@ -27,7 +27,8 @@ If you would like to modify elements in a single .pptx file, it is important to 
 In case you need to apply modifications to the root template, you need to load it as a normal template:
 
 ```ts
-import Automizer, {
+import {
+  Automizer,
   CmToDxa,
   ISlide,
   ModifyColorHelper,
@@ -120,7 +121,7 @@ There are three ways to arrange slides in an output presentation.
 2. You can alternatively remove all existing slides by setting the `removeExistingSlides` flag to true. The first slide added with `addSlide` will be first slide in the output presentation. If you want to insert slides from root template, you need to load it a second time.
 
 ```ts
-import Automizer from 'pptx-templates';
+import { Automizer } from 'pptx-templates';
 
 const automizer = new Automizer({
   templateDir: `my/pptx/templates`,

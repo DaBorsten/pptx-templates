@@ -1,7 +1,11 @@
 import { DOMParser, ParseError } from '@xmldom/xmldom';
 import { XmlDocument } from '../types/xml-types';
 import { cloneDocument } from './xml-clone';
-import { MAX_DEPTH, parseXmlFast } from './xml-fast-parse';
+import {
+  MAX_DEPTH,
+  normalizeLineEndings,
+  parseXmlFast,
+} from './xml-fast-parse';
 
 type Handler = new (...args: unknown[]) => {
   startElement(...args: unknown[]): void;
@@ -31,16 +35,38 @@ class BoundedHandler extends DefaultHandler {
   }
 }
 
+const PACKAGE_NAMESPACE =
+  /^http:\/\/schemas\.openxmlformats\.org\/package\/2006\/(relationships|content-types)$/;
+
+/**
+ * `Relationship`, `Override` and `Default` are looked up by name everywhere:
+ * elements written with a prefix lose it.
+ */
+const withoutPackagePrefix = (doc: XmlDocument): XmlDocument => {
+  const root = doc.documentElement;
+  const uri = root?.namespaceURI;
+  if (!root?.prefix || !PACKAGE_NAMESPACE.test(uri)) return doc;
+  const elements = [root, ...Array.from(root.getElementsByTagNameNS(uri, '*'))];
+  for (const element of elements) {
+    const name = element.localName;
+    Object.assign(element, { nodeName: name, tagName: name, prefix: null });
+  }
+  root.setAttribute('xmlns', uri);
+  return doc;
+};
+
 /**
  * An XML part parsed with xmldom, or by parseXmlFast with the same result.
  * Throws for more than MAX_DEPTH levels.
  */
 export const parseXml = (xml: string): XmlDocument =>
-  parseXmlFast(xml) ??
-  (new DOMParser({ domHandler: BoundedHandler }).parseFromString(
-    xml,
-    'application/xml',
-  ) as unknown as XmlDocument);
+  withoutPackagePrefix(
+    parseXmlFast(xml) ??
+      (new DOMParser({
+        domHandler: BoundedHandler,
+        normalizeLineEndings,
+      }).parseFromString(xml, 'application/xml') as unknown as XmlDocument),
+  );
 
 /**
  * Parses XML parts, and copies the result for a part it has parsed before
@@ -116,22 +142,15 @@ export class XmlParseCache {
 }
 
 /**
- * A 64-bit hash of the text (cyrb53's mixing, two 32-bit halves) and its
- * length. Not SHA-1: a collision only means a text seen once counts as
- * seen twice, `copies` is keyed by the text itself. SHA-1 (JavaScript in
- * the browser, a crypto call per text in Node) took a tenth of a render.
+ * A 32-bit hash of the text and its length. Not SHA-1: a collision only
+ * means a text seen once counts as seen twice, `copies` is keyed by the text
+ * itself. SHA-1 (JavaScript in the browser, a crypto call per text in Node)
+ * took a tenth of a render.
  */
 const checksumOf = (text: string): string => {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
+  let hash = 0xdeadbeef;
   for (let i = 0; i < text.length; i++) {
-    const ch = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
+    hash = Math.imul(hash ^ text.charCodeAt(i), 2654435761);
   }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
-  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
-  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return `${(h2 >>> 0).toString(36)}.${(h1 >>> 0).toString(36)}.${text.length}`;
+  return `${hash}.${text.length}`;
 };

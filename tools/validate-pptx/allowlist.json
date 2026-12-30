@@ -38,26 +38,6 @@
   {
     "description": "Specified part does not exist in the package"
   },
-  // Chart modifiers insert c:tx (and dLbl spPr fills) out of schema order —
-  // the repair-prompt class; see the <c:dPt> bug track. The c:dPt/c:dLbls
-  // entries of this class were removed with the Modification-contract fixes:
-  // both are inserted via insertInSchemaOrder now.
-  {
-    "description": "unexpected child element 'http://schemas.openxmlformats.org/drawingml/2006/main:solidFill'",
-    "part": "/ppt/charts/"
-  },
-  // setTable/setTableData writes cell borders in caller order; the schema
-  // wants lnL → lnR → lnT → lnB inside a:tcPr.
-  {
-    "description": "unexpected child element 'http://schemas.openxmlformats.org/drawingml/2006/main:ln",
-    "part": "/ppt/slides/"
-  },
-  // Bullet-list replacement leaves a:bodyPr after a:p — bodyPr must stay the
-  // first child of p:txBody.
-  {
-    "description": "unexpected child element 'http://schemas.openxmlformats.org/drawingml/2006/main:bodyPr'",
-    "part": "/ppt/slides/"
-  },
   // Master auto-import registers slideLayout relationships directly on
   // ppt/presentation.xml; layouts may only hang off their slideMaster.
   {

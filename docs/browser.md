@@ -106,7 +106,9 @@ over its metric twin (Carlito).
 
 `name` is used in messages and to tell fonts apart: two fonts with the same
 name but other bytes are two fonts. Keep the same `data` object between
-renders, the parsed fonts are cached per object.
+renders, the parsed fonts are cached per object. Do not write another font
+into the same buffer: it would be measured as the first one. Pass a new object
+instead.
 
 ## Untrusted input
 

@@ -165,7 +165,8 @@ checked further.
 `additionalProperties` are understood. An object with `properties` counts as
 closed unless it sets `additionalProperties`: a name that is not listed is
 reported, which is what catches typos. An object without `properties`
-accepts any name.
+accepts any name. A name may come from any branch of `anyOf`, `oneOf` and
+`allOf`, and from keywords beside a `$ref` (JSON Schema 2019-09 and later).
 
 ```ts
 import { lintTemplate } from 'pptx-templates';
@@ -327,6 +328,7 @@ completed  data/example.json  1 field(s) added from 2 file(s)
 A data file that is not valid JSON is never touched. With a
 [config file](#config-file), `init` writes each `data` file it names from
 the decks mapped to it (entries without `data` are skipped), and creates
-missing folders. The `{name}` placeholders work as for `lint`: with
+missing folders, but only inside the folder of the config file, also where a
+link leads. The `{name}` placeholders work as for `lint`: with
 `data/cover_{lang}.json`, all `cover_de.pptx` decks of all customers fill
 `data/cover_de.json`.

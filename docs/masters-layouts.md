@@ -182,7 +182,7 @@ Please notice: If your root template and your imported slides have an equal stru
 If you have trouble with messed up slideMasters, and if you don't worry about the impact on performance, you can try and set `autoImportSlideMasters: true` to always import all required files:
 
 ```ts
-import Automizer from 'pptx-templates';
+import { Automizer } from 'pptx-templates';
 
 const automizer = new Automizer({
   // ...

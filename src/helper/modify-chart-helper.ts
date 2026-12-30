@@ -17,10 +17,21 @@ import {
   WorkbookData,
 } from '../types/chart-types';
 import ModifyXmlHelper from './modify-xml-helper';
+import ModifyTextHelper from './modify-text-helper';
+import CellIdHelper from './cell-id-helper';
 import { XmlDocument, XmlElement } from '../types/xml-types';
 import { XmlHelper } from './xml-helper';
 import { C_DLBL_CHILD_ORDER } from './xml-elements';
 import ModifyColorHelper from './modify-color-helper';
+
+/** Of an Excel sheet; a template may name any column. */
+const MAX_COLUMNS = 16384;
+
+/**
+ * Empty cells filled in per sheet. A row with a single cell in the last
+ * column takes 40 bytes of template and 16,383 empty cells.
+ */
+const MAX_FILLED_CELLS = 1_000_000;
 
 export default class ModifyChartHelper {
   /**
@@ -96,7 +107,7 @@ export default class ModifyChartHelper {
           targetCol: colId + 1,
           type: 'customSeries',
           tag: 'c:xVal',
-          mapData: (point: ChartPoint): number => point.x,
+          mapData: (point: ChartPoint): number => point?.x ?? null,
         });
         slots.push({
           label: `${series.label}-Y-Value`,
@@ -105,7 +116,7 @@ export default class ModifyChartHelper {
           targetCol: colId + 2,
           type: 'customSeries',
           tag: 'c:yVal',
-          mapData: (point: ChartPoint): number => point.y,
+          mapData: (point: ChartPoint): number => point?.y ?? null,
           isStrRef: false,
         });
       });
@@ -178,7 +189,7 @@ export default class ModifyChartHelper {
           targetCol: colId + 1,
           type: 'customSeries',
           tag: 'c:xVal',
-          mapData: (point: ChartBubble): number => point.x,
+          mapData: (point: ChartBubble): number => point?.x ?? null,
         });
         slots.push({
           label: `${series.label}-Y-Value`,
@@ -187,7 +198,7 @@ export default class ModifyChartHelper {
           targetCol: colId + 2,
           type: 'customSeries',
           tag: 'c:yVal',
-          mapData: (point: ChartBubble): number => point.y,
+          mapData: (point: ChartBubble): number => point?.y ?? null,
           isStrRef: false,
         });
         slots.push({
@@ -197,7 +208,7 @@ export default class ModifyChartHelper {
           targetCol: colId + 3,
           type: 'customSeries',
           tag: 'c:bubbleSize',
-          mapData: (point: ChartBubble): number => point.size,
+          mapData: (point: ChartBubble): number => point?.size ?? null,
           isStrRef: false,
         });
       });
@@ -237,31 +248,56 @@ export default class ModifyChartHelper {
   static readWorkbookData =
     (data: WorkbookData): ChartModificationCallback =>
     (element: XmlElement, chart?: XmlDocument, workbook?: Workbook): void => {
-      const getSharedString = (index: number): string => {
-        return workbook.sharedStrings.getElementsByTagName('si').item(index)
-          ?.textContent;
-      };
+      const sharedStrings = Array.from(
+        workbook.sharedStrings?.getElementsByTagName('si') ?? [],
+      );
+      // rich text is split into runs; <rPh> is only a reading aid
+      const readText = (item: XmlElement | undefined): string | null =>
+        item
+          ? Array.from(item.getElementsByTagName('t'))
+              .filter((t) => t.parentNode.nodeName !== 'rPh')
+              .map((t) => t.textContent)
+              .join('')
+          : null;
 
       const parseCell = (cell: XmlElement): string | number | null => {
         const type = cell.getAttribute('t');
+        if (type === 'inlineStr') {
+          return readText(cell.getElementsByTagName('is')[0]);
+        }
         const cellValue = cell.getElementsByTagName('v').item(0)?.textContent;
         if (!cellValue) {
           return null;
         }
         if (type === 's') {
-          return getSharedString(Number(cellValue));
+          return readText(sharedStrings[Number(cellValue)]);
+        } else if (['str', 'e', 'd'].includes(type)) {
+          // text of a formula, an error such as #N/A, an ISO date
+          return cellValue;
         } else {
           return Number(cellValue);
         }
       };
 
+      let filled = 0;
       const rows = workbook.sheet.getElementsByTagName('row');
       for (let r = 0; r < rows.length; r++) {
         const row = rows.item(r);
         const columns = row.getElementsByTagName('c');
-        const rowData = [];
+        const rowData: WorkbookData[number] = [];
         for (let c = 0; c < columns.length; c++) {
-          rowData.push(parseCell(columns.item(c)));
+          const cell = columns.item(c);
+          // Excel leaves out empty cells
+          const column = CellIdHelper.getColumnIndex(cell.getAttribute('r'));
+          while (column < MAX_COLUMNS && rowData.length < column) {
+            if (++filled > MAX_FILLED_CELLS) {
+              throw new Error(
+                `readWorkbookData: the sheet leaves out more than ${MAX_FILLED_CELLS} cells`,
+              );
+            }
+            rowData.push(null);
+          }
+          rowData.push(parseCell(cell));
         }
         data.push(rowData);
       }
@@ -517,7 +553,8 @@ export default class ModifyChartHelper {
         ?.getElementsByTagName('cx:subtotals')[0];
 
       if (subTotals) {
-        if (!TotalColumnIDX) {
+        let totalIndex = TotalColumnIDX;
+        if (totalIndex == undefined) {
           const GetTotalPoints = chart
             .getElementsByTagName('cx:chartData')[0]
             ?.getElementsByTagName('cx:data')[0]
@@ -525,18 +562,15 @@ export default class ModifyChartHelper {
             ?.getElementsByTagName('cx:lvl')[0]
             ?.getAttribute('ptCount');
           if (GetTotalPoints) {
-            TotalColumnIDX = Number(GetTotalPoints) - 1;
+            totalIndex = Number(GetTotalPoints) - 1;
           }
         }
-        if (TotalColumnIDX !== undefined) {
+        if (totalIndex != undefined) {
           const stIndexes = Array.from(
             subTotals.getElementsByTagName('cx:idx'),
           );
           stIndexes.forEach((sTValue, index) => {
-            ModifyXmlHelper.attribute(
-              'val',
-              TotalColumnIDX.toString(),
-            )(sTValue);
+            ModifyXmlHelper.attribute('val', totalIndex)(sTValue);
             if (index > 0) {
               subTotals.removeChild(sTValue);
             }
@@ -553,10 +587,13 @@ export default class ModifyChartHelper {
   static setChartTitle =
     (newTitle: string): ChartModificationCallback =>
     (element: XmlElement, chart: XmlDocument): void => {
-      const chartTitle = chart.getElementsByTagName('c:title').item(0);
-      const chartTitleText = chartTitle?.getElementsByTagName('a:t').item(0);
-      if (chartTitleText) {
-        chartTitleText.textContent = XmlHelper.sanitizeText(newTitle);
+      const chartSpace = chart.getElementsByTagName('c:chart').item(0);
+      // the direct child: axes have titles, too
+      const chartTitle =
+        chartSpace && XmlHelper.getFirstDirectChild(chartSpace, ['c:title']);
+      const text = chartTitle?.getElementsByTagName('c:rich').item(0);
+      if (text?.getElementsByTagName('a:t').length) {
+        ModifyTextHelper.setText(newTitle)(text);
       }
     };
 

@@ -322,6 +322,10 @@ export class TemplateRenderer {
   private inAltText = false;
   /** Set while a copy of a body is rendered to measure it. */
   private flowOverride?: () => unknown[];
+  /** Called while measuring, before each entry of a loop over flow(). */
+  private onFlowEntry?: (index: number) => void;
+  /** The slide (0-based) that is measured for, instead of `flowPage`. */
+  private measuredPage?: number;
 
   constructor(
     data: TemplateData,
@@ -347,7 +351,9 @@ export class TemplateRenderer {
         flowContinue: (list: unknown) =>
           (options.flowShown ?? new FlowShown()).continue(list),
         // 1-based number of this slide among the slides a list needs
-        flowPage: (options.flowPage ?? 0) + 1,
+        get flowPage() {
+          return (self.measuredPage ?? options.flowPage ?? 0) + 1;
+        },
         get flowPages() {
           return self.textFlow?.pages ?? 1;
         },
@@ -426,12 +432,10 @@ export class TemplateRenderer {
     targets
       .filter((t) => t.tagName === 'p:txBody' && this.containsTag(t))
       .forEach((body) => {
-        const text = elementsByTagName(body, 'a:t')
-          .map((t) => t.textContent)
-          .join('');
+        const text = this.joinedText(body);
         const keys = new Set<string>();
         for (const match of text.matchAll(this.tagPattern)) {
-          this.flowCalls(match[1]).forEach((call) => {
+          this.flowCalls(match[1], match[0]).forEach((call) => {
             keys.add(call.key);
             if (keys.size > 1) {
               const names = [...keys].map((key) =>
@@ -456,7 +460,10 @@ export class TemplateRenderer {
           const tokens = this.tokenizeParagraph(p);
           const tags = tokens.filter((t) => t.kind === 'tag') as TagToken[];
           return (
-            tags.some((t) => this.flowCalls(t.tag).length) &&
+            tags.some(
+              ({ tag }) =>
+                this.flowCalls(tag.replace(this.tagPattern, '$1'), tag).length,
+            ) &&
             tokens.some(
               (t) =>
                 (t.kind === 'text' && t.text.trim() !== '') ||
@@ -478,7 +485,9 @@ export class TemplateRenderer {
     this.textFlow = new TextFlow(
       boxes,
       {
-        renderCopy: (body, entries) => this.renderCopy(body, entries),
+        renderCopy: (body, entries, page, starts) =>
+          this.atPage(page, () => this.renderCopy(body, entries, starts)),
+        dependsOn: (body) => this.flowDependsOn(body),
         measureKey: (body) => this.flowMeasureKey(body),
         styles: async () => (await this.context.styles?.()) ?? {},
       },
@@ -495,11 +504,24 @@ export class TemplateRenderer {
   }
 
   /**
-   * The flow() calls in the code of a tag. None in one too long to be
-   * parsed: parseDirective reports it.
+   * The flow() calls a tag makes where it stands: those of the command a
+   * `{{*name}}` refers to, none in the ALIAS that defines it. None in an
+   * unknown alias or code too long to be parsed: parseDirective reports it.
    */
-  private flowCalls(code: string): ReturnType<typeof flowArguments> {
-    return code.length > MAX_EXPRESSION_LENGTH ? [] : flowArguments(code);
+  private flowCalls(
+    inner: string,
+    tag: string,
+  ): ReturnType<typeof flowArguments> {
+    let code: string;
+    try {
+      code = resolveAlias(inner, this.aliases, tag);
+      if (code.length > MAX_EXPRESSION_LENGTH) return [];
+      if (!code.includes('flow')) return [];
+      if (parseCommand(code, tag).type === 'ALIAS') return [];
+    } catch {
+      return [];
+    }
+    return flowArguments(code);
   }
 
   private flowEntries(list: unknown): unknown[] {
@@ -554,13 +576,42 @@ export class TemplateRenderer {
             await this.textFlow.prepare(
               list.key,
               value,
-              await this.flowLimitValues(scope, options),
-              await this.flowUnmeasured(scope, options),
+              (page) =>
+                this.atPage(page, () => this.flowLimitValues(scope, options)),
+              // the same for all pages: they share one plan
+              await this.atPage(0, () => this.flowUnmeasured(scope, options)),
             );
           }
           return expr.evaluate(scope, options);
         })();
       },
+    };
+  }
+
+  /** Runs `fn` with `flowPage` being that of another slide of the list. */
+  private async atPage<T>(page: number, fn: () => Promise<T>): Promise<T> {
+    const saved = this.measuredPage;
+    this.measuredPage = page;
+    try {
+      return await fn();
+    } finally {
+      this.measuredPage = saved;
+    }
+  }
+
+  /** See FlowHost. An alias counts in every box: more is measured, not less. */
+  private flowDependsOn(body: XmlElement): { page: boolean; place: boolean } {
+    const text = [
+      ...elementsByTagName(body, 'a:t').map((t) => t.textContent),
+      ' ',
+      ...this.aliases.values(),
+    ].join('');
+    return {
+      page: /flowPage(?!s)/.test(text),
+      place:
+        /\$idx|EXEC\s|!\s*(?:\w+\s+)?[\p{L}_$][\p{L}\p{N}_$]*\s*=(?!=)/iu.test(
+          text,
+        ),
     };
   }
 
@@ -610,12 +661,14 @@ export class TemplateRenderer {
 
   /**
    * Renders a detached copy of a text body with flow() returning `entries`
-   * and returns its paragraphs. EXEC assignments and collected errors of
-   * this trial render are undone; the real render repeats them.
+   * and returns its paragraphs, none if only the obligatory empty one is
+   * left. EXEC assignments and collected errors of this trial render are
+   * undone; the real render repeats them. `starts`: see FlowHost.
    */
   private async renderCopy(
     body: XmlElement,
     entries: unknown[],
+    starts?: number[],
   ): Promise<XmlElement[]> {
     // Tokens and blocks of the box are only read while writing, so one
     // tokenized copy serves every entry. Each render writes into a body
@@ -640,10 +693,17 @@ export class TemplateRenderer {
     this.flowOverride = () => entries;
     this.currentBody = copy;
     try {
-      await this.writeBody(copy, source.tokens, source.blocks, this.root);
-      return this.childElements(copy, 'a:p');
+      const written = await this.writeBody(
+        copy,
+        source.tokens,
+        source.blocks,
+        this.root,
+        starts,
+      );
+      return written ? this.childElements(copy, 'a:p') : [];
     } finally {
       this.pendingImages.delete(copy);
+      this.onFlowEntry = undefined;
       this.flowOverride = saved.override;
       this.currentBody = saved.current;
       this.errors.length = saved.errors;
@@ -706,7 +766,17 @@ export class TemplateRenderer {
   }
 
   private containsTag(element: XmlElement): boolean {
-    return (element.textContent ?? '').includes(this.opening);
+    return this.joinedText(element).includes(this.opening);
+  }
+
+  /**
+   * The text of the runs. `textContent` also has the whitespace of indented
+   * XML between them, which would split a tag.
+   */
+  private joinedText(element: XmlElement): string {
+    return elementsByTagName(element, 'a:t')
+      .map((t) => t.textContent)
+      .join('');
   }
 
   /** ALIAS definitions apply everywhere, so collect them up front. */
@@ -740,7 +810,8 @@ export class TemplateRenderer {
     this.childElements(body, 'a:p').forEach((paragraph, index) => {
       if (index > 0) tokens.push({ kind: 'break', paragraph });
       const paragraphTokens = this.tokenizeParagraph(paragraph);
-      tokens.push(...paragraphTokens);
+      // one by one: too many arguments overflow the call stack
+      paragraphTokens.forEach((token) => tokens.push(token));
 
       const isStructural = (t: TextToken) =>
         t.kind === 'tag' && STRUCTURAL_TYPES.includes(t.directive.type);
@@ -764,7 +835,7 @@ export class TemplateRenderer {
     const tokens: TextToken[] = [];
     let segment: XmlElement[] = [];
     const flush = () => {
-      tokens.push(...this.tokenizeRuns(segment));
+      this.tokenizeRuns(segment).forEach((token) => tokens.push(token));
       segment = [];
     };
 
@@ -792,8 +863,9 @@ export class TemplateRenderer {
       starts.push(offset);
       return offset + text.length;
     }, 0);
+    // Offsets only grow, so the search goes on where it stopped
+    let r = 0;
     const runAt = (offset: number) => {
-      let r = 0;
       while (r + 1 < runs.length && starts[r + 1] <= offset) r++;
       return r;
     };
@@ -802,11 +874,11 @@ export class TemplateRenderer {
     const pushText = (from: number, to: number) => {
       // Plain text keeps its original run boundaries and formatting.
       while (from < to) {
-        const r = runAt(from);
-        const end = Math.min(to, starts[r] + texts[r].length);
+        const at = runAt(from);
+        const end = Math.min(to, starts[at] + texts[at].length);
         tokens.push({
           kind: 'text',
-          run: runs[r],
+          run: runs[at],
           text: full.slice(from, end),
         });
         from = end;
@@ -1102,12 +1174,17 @@ export class TemplateRenderer {
           return this.toList(list, block.expr);
         });
         const entries = Array.isArray(value) ? value : [];
+        const onEntry =
+          this.onFlowEntry && flowArguments(block.expr.source).length
+            ? this.onFlowEntry
+            : undefined;
         for (let idx = 0; idx < entries.length; idx++) {
           if (++this.loopIterations > MAX_LOOP_ITERATIONS) {
             throw new TemplateRenderError(
               `More than ${MAX_LOOP_ITERATIONS} FOR iterations ("${block.expr.source}")`,
             );
           }
+          onEntry?.(idx);
           const loopScope = new Scope(
             {
               [block.variable]: entries[idx],
@@ -1139,21 +1216,34 @@ export class TemplateRenderer {
    * Writing text bodies
    */
 
+  /** Resolves to false if nothing was left to write. */
   private async writeBody(
     body: XmlElement,
     bodyTokens: BodyTokens,
     blocks: Block<TextToken>[],
     scope: Scope,
-  ): Promise<void> {
+    /** See FlowHost.renderCopy. */
+    starts?: number[],
+  ): Promise<boolean> {
     const sourceParagraphs = this.childElements(body, 'a:p');
     const first = sourceParagraphs[0];
-    if (!first) return;
+    if (!first) return false;
 
     // The source paragraph, not its clone in a repeated table row: that is
     // the one `controlOnly` knows.
     const firstSource = bodyTokens.first ?? first;
     const paragraphs: OutputParagraph[] = [{ source: firstSource, nodes: [] }];
     const current = () => paragraphs[paragraphs.length - 1];
+
+    // How many paragraphs there were before each entry
+    const before: number[] = [];
+    let isOneLoop = true;
+    if (starts) {
+      this.onFlowEntry = (index) => {
+        isOneLoop &&= index === before.length;
+        before.push(paragraphs.length);
+      };
+    }
 
     await this.evaluate(blocks, scope, async (token, tokenScope) => {
       switch (token.kind) {
@@ -1172,7 +1262,9 @@ export class TemplateRenderer {
           break;
         case 'text':
           if (this.loopDepth) this.charge(token.text.length);
-          current().nodes.push(...this.createRuns(token.run, token.text));
+          this.createRuns(token.run, token.text).forEach((node) =>
+            current().nodes.push(node),
+          );
           break;
         case 'tag':
           await this.emitTag(token, tokenScope, body, paragraphs);
@@ -1180,19 +1272,33 @@ export class TemplateRenderer {
       }
     });
 
-    let kept = paragraphs.filter(
-      (p) =>
+    let kept: OutputParagraph[] = [];
+    let entry = 0;
+    paragraphs.forEach((p, i) => {
+      for (; isOneLoop && before[entry] === i; entry++) {
+        starts.push(kept.length);
+      }
+      if (
         p.raw ||
         !(bodyTokens.controlOnly.has(p.source) || p.continuation) ||
         p.nodes.some(
           (n) => n.tagName !== 'a:r' || this.runText(n).trim() !== '',
-        ),
-    );
+        )
+      ) {
+        kept.push(p);
+      }
+    });
+    // entries that wrote nothing at the end
+    for (; isOneLoop && entry < before.length; entry++) {
+      starts.push(kept.length);
+    }
     // A text body needs at least one paragraph.
-    if (!kept.length) kept = [{ source: firstSource, nodes: [] }];
+    const written = kept.length > 0;
+    if (!written) kept = [{ source: firstSource, nodes: [] }];
 
     sourceParagraphs.forEach((p) => body.removeChild(p));
     kept.forEach((p) => body.appendChild(p.raw ?? this.createParagraph(p)));
+    return written;
   }
 
   private async emitTag(
@@ -1220,8 +1326,8 @@ export class TemplateRenderer {
           }
           text = this.formatCharged(result, before);
         });
-        current.nodes.push(
-          ...this.createRuns(run, text ?? this.format(fallback)),
+        this.createRuns(run, text ?? this.format(fallback)).forEach((node) =>
+          current.nodes.push(node),
         );
         break;
       }
@@ -1295,7 +1401,7 @@ export class TemplateRenderer {
             runs = this.createRuns(run, this.format(fallback));
           }
         }
-        current.nodes.push(...runs);
+        runs.forEach((node) => current.nodes.push(node));
         break;
       }
       case 'image': {
@@ -1641,9 +1747,13 @@ export class TemplateRenderer {
       value !== null && typeof value === 'object'
         ? (value as { url?: unknown; label?: unknown })
         : { url: value };
-    const url = Array.isArray(spec.url)
-      ? this.formatCharged(spec.url, before)
-      : spec.url;
+    const given = spec.url;
+    // Turned into text once: an object could be another link after the check
+    const url = Array.isArray(given)
+      ? this.formatCharged(given, before)
+      : typeof given === 'object' && given !== null
+        ? String(given)
+        : given;
     if (url === null || url === undefined || url === '') {
       throw new Error('LINK needs a url, e.g. {{LINK ({ url, label })}}');
     }
@@ -1721,7 +1831,7 @@ export class TemplateRenderer {
         const body = this.childElements(cell, 'a:txBody')[0];
         if (!body) return undefined;
         const bodyTokens = this.tokenizeBody(body);
-        rowTags.push(...this.rowLevelTags(bodyTokens.tokens));
+        this.rowLevelTags(bodyTokens.tokens).forEach((t) => rowTags.push(t));
         for (const token of bodyTokens.tokens) {
           if (token.kind === 'tag') allTags.push(token);
           hasContent ||=
@@ -1739,7 +1849,7 @@ export class TemplateRenderer {
       });
       // Nothing but control tags: no row, but the tags still apply
       if (!hasContent && allTags.length) {
-        rowTokens.push(...allTags.map(rowToken));
+        allTags.forEach((t) => rowTokens.push(rowToken(t)));
         return;
       }
 
@@ -1748,11 +1858,9 @@ export class TemplateRenderer {
       cells.forEach((cell) => {
         if (cell) cell.tokens = cell.tokens.filter((t) => !moved.has(t));
       });
-      rowTokens.push(
-        ...before.map(rowToken),
-        { row, cells },
-        ...after.map(rowToken),
-      );
+      before.forEach((t) => rowTokens.push(rowToken(t)));
+      rowTokens.push({ row, cells });
+      after.forEach((t) => rowTokens.push(rowToken(t)));
     });
 
     const output: XmlElement[] = [];

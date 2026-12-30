@@ -150,6 +150,13 @@ const TEXT_SEARCH = new Set<unknown>([
   String.prototype.replaceAll,
 ]);
 
+/** Compare a text with every text of the list, in one native call. */
+const LIST_SEARCH = new Set<unknown>([
+  Array.prototype.includes,
+  Array.prototype.indexOf,
+  Array.prototype.lastIndexOf,
+]);
+
 /** Write out lists inside the list. */
 const LIST_EXPANSION = new Set<unknown>([
   Array.prototype.flat,
@@ -188,8 +195,17 @@ const DIRECT_ACCESS = new Set<unknown>([
   ...methodsOf(Set.prototype, ['has', 'add', 'delete']),
 ]);
 
+/** Change the object they are given, which may be `Object` itself. */
+const CHANGES_ARGUMENT = new Set<unknown>([
+  Object.assign,
+  Object.freeze,
+  Object.seal,
+  Object.preventExtensions,
+]);
+
 /** Checked by checkCall; wrapped when read as a value (a native callback). */
 const GUARDED_CALLS = new Set<unknown>([
+  ...CHANGES_ARGUMENT,
   ...REGEX_FROM_STRING,
   RegExp.prototype.compile,
   String.prototype.repeat,
@@ -228,6 +244,8 @@ const MAX_STEPS = 1_000_000;
 const MAX_OUTPUT = 20_000_000;
 /** Characters or list items a native call reads for one step. */
 const READS_PER_STEP = 256;
+/** Texts up to this length (ids, hashes) cost no more to compare than to read. */
+const SHORT_TEXT = 64;
 /** Longest expression that is parsed; nesting is quadratic for some scans. */
 export const MAX_EXPRESSION_LENGTH = 10_000;
 
@@ -267,6 +285,9 @@ const isCollection = (
 
 /** Functions written in a template. */
 const templateFunctions = new WeakSet<object>();
+
+/** Objects and lists written in a template (`{ … }`, `[ … ]`). */
+const templateObjects = new WeakSet<object>();
 
 /** An optional chain that met null: the rest of the chain is skipped. */
 const SKIPPED = Symbol('skipped');
@@ -571,18 +592,27 @@ export class TemplateExpression {
   }
 
   /**
-   * The list a `{{FOR … IN …}}` runs over: the path itself, or the argument
-   * of `flow(list)`, whose entries are the list's entries.
+   * The list a `{{FOR … IN …}}` runs over: the path itself, or that of a
+   * list with the same entries: the argument of `flow(list)` and
+   * `flowContinue(list)`, `list.slice(…)`.
    */
   listPath(): ExpressionReference | undefined {
-    const node = this.ast;
-    if (
-      node.type === 'call' &&
-      node.callee.type === 'id' &&
-      node.callee.name === 'flow' &&
-      node.args.length >= 1
-    ) {
-      return staticPath(node.args[0]);
+    let node = this.ast;
+    while (node.type === 'call') {
+      const { callee, args } = node;
+      if (
+        callee.type === 'id' &&
+        ['flow', 'flowContinue'].includes(callee.name) &&
+        args.length
+      ) {
+        node = args[0];
+      } else if (
+        callee.type === 'member' &&
+        callee.property.type === 'lit' &&
+        callee.property.value === 'slice'
+      ) {
+        node = callee.object;
+      } else break;
     }
     return staticPath(node);
   }
@@ -999,10 +1029,14 @@ export class TemplateExpression {
         return evaluate(node.test) ? evaluate(node.then) : evaluate(node.else);
       case 'binary':
         return this.charge(this.evaluateBinary(node, evaluate));
-      case 'array':
-        return node.items.map(evaluate);
+      case 'array': {
+        const result = node.items.map(evaluate);
+        templateObjects.add(result);
+        return result;
+      }
       case 'object': {
         const result: Record<string, unknown> = {};
+        templateObjects.add(result);
         node.entries.forEach((entry) => {
           const key = this.checkKey(evaluate(entry.key));
           result[key] = evaluate(entry.value);
@@ -1110,6 +1144,17 @@ export class TemplateExpression {
         'Reflection (getPrototypeOf, property descriptors, Reflect) is not allowed',
       );
     }
+    if (
+      CHANGES_ARGUMENT.has(fn) &&
+      (typeof args[0] === 'function' ||
+        (typeof args[0] === 'object' && args[0] !== null)) &&
+      !templateObjects.has(args[0])
+    ) {
+      this.fail(
+        'Object.assign, freeze, seal and preventExtensions work only on an ' +
+          'object written in the template, e.g. Object.assign({}, a, b),',
+      );
+    }
     // Lists are gone through below, and a native callee reads all it gets,
     // whatever it returns and whoever it calls back.
     const isNative = !templateFunctions.has(fn as object);
@@ -1151,6 +1196,18 @@ export class TemplateExpression {
       }
       if (LIST_EXPANSION.has(fn)) this.checkExpansion([thisArg, ...args]);
       else args.forEach((arg) => this.checkExpansion(arg));
+      if (LIST_SEARCH.has(fn)) {
+        this.chargeComparisons(thisArg as ArrayLike<unknown>, args[0]);
+      }
+      if (fn === Array.prototype.join && args[0] !== undefined) {
+        args[0] = String(args[0]);
+        const { length } = thisArg as ArrayLike<unknown>;
+        if (length * (args[0] as string).length > MAX_OUTPUT) {
+          this.fail(
+            `More than ${MAX_OUTPUT} characters or list items produced`,
+          );
+        }
+      }
     } else if (
       TEXT_METHODS.has(fn) ||
       !['object', 'function', 'undefined'].includes(typeof thisArg)
@@ -1179,6 +1236,27 @@ export class TemplateExpression {
           READS_PER_STEP,
       );
     }
+  }
+
+  /**
+   * Texts of the same length are compared up to their first difference: one
+   * within the first characters costs no more than a short text.
+   */
+  private chargeComparisons(list: ArrayLike<unknown>, text: unknown): void {
+    if (typeof text !== 'string' || text.length <= SHORT_TEXT) return;
+    const start = text.slice(0, SHORT_TEXT);
+    let same = 0;
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (
+        typeof item === 'string' &&
+        item.length === text.length &&
+        item.startsWith(start)
+      ) {
+        same++;
+      }
+    }
+    this.spend((same * (text.length - SHORT_TEXT)) / READS_PER_STEP);
   }
 
   /** Charges the steps of work a native call does. */

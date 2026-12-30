@@ -42,6 +42,14 @@ const collectMdFiles = (): string[] => {
   return files.filter((f) => fs.existsSync(path.join(repoRoot, f)));
 };
 
+// In a native ES module of Node.js, the default import is the whole package
+test('the documentation imports Automizer by name', () => {
+  const found = collectMdFiles().filter((file) =>
+    /^import Automizer\b/m.test(fs.readFileSync(path.join(repoRoot, file), 'utf-8')),
+  );
+  expect(found).toEqual([]);
+});
+
 const extractBlocks = (mdFile: string): DocBlock[] => {
   const lines = fs
     .readFileSync(path.join(repoRoot, mdFile), 'utf-8')

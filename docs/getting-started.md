@@ -23,6 +23,10 @@ bun add pptx-templates
 
 in the root folder of your project. This will download and install the most recent version into your existing project.
 
+Import the class by its name: `import { Automizer } from 'pptx-templates'`. The package is CommonJS, and in a native ES module of Node.js (`.mjs`, `"type": "module"`) the default import is the whole package, not the class. The default import keeps working where it did: in Bun and in TypeScript compiled to CommonJS.
+
+TypeScript projects with `skipLibCheck: false` also need the types of Node.js, in the browser too, since the types of this package and of `jszip` refer to them: `npm install --save-dev @types/node`.
+
 ### As a Cloned Repository
 
 If you want to see how it works and you like to run own tests, you should clone the [repository](https://github.com/DaBorsten/pptx-templates) and install the dependencies:
@@ -46,7 +50,7 @@ and see the most recent feature from `src/dev.ts`. Every time you change & save 
 This is a basic example on how to use `pptx-templates` in your code. Before you dive in, make sure you know about [deferred execution](./concepts.md) — nothing is applied until `write()` is called. Most of the examples in these docs make use of [these template files](https://github.com/DaBorsten/pptx-templates/blob/main/__tests__/pptx-templates).
 
 ```ts
-import Automizer from 'pptx-templates';
+import { Automizer } from 'pptx-templates';
 
 // First, let's set some preferences!
 const automizer = new Automizer({

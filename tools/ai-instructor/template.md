@@ -111,7 +111,7 @@ PptxGenJS bridge (see below) when there is no reasonable template shape.
 ## Minimal complete example
 
 ```ts
-import Automizer, { modify } from 'pptx-templates';
+import { Automizer, modify } from 'pptx-templates';
 
 const automizer = new Automizer({
   templateDir: `${__dirname}/templates`,

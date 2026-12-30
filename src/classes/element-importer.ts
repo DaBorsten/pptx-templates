@@ -103,7 +103,7 @@ export class ElementImporter {
         continue;
       }
 
-      const selector = XmlSlideHelper.getSelector(info.sourceElement);
+      const selector = info.selector;
       const eleHash = JSON.stringify(selector);
       const alreadyImported = this.queue.find(
         (ele) => ele.info?.hash === eleHash,

@@ -84,7 +84,7 @@ export const env = (name: string): string | undefined => process.env[name];
 export const sha1 = (data: string | Uint8Array): string =>
   createHash('sha1').update(data).digest('hex');
 
-/** SHA-256 of `data` (strings as UTF-8), hex. Only used for file paths. */
+/** SHA-256 of `data` (strings as UTF-8), hex. Only used in fs mode. */
 export const sha256 = (data: string | Uint8Array): string =>
   createHash('sha256').update(data).digest('hex');
 

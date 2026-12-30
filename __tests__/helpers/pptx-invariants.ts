@@ -13,8 +13,9 @@ import {
  *
  *  1. a part that is not well-formed XML;
  *  2. an r:id/r:embed/... attribute with no entry in the part's _rels file;
- *  3. a relationship that an attribute actually references whose target part
- *     is missing (a silently dead hyperlink, image or chart);
+ *  3. a relationship whose target part is missing, referenced by an attribute
+ *     (a silently dead hyperlink, image or chart) or not (a leftover: the
+ *     Open XML SDK refuses to open such a package);
  *  4. a part not covered by [Content_Types].xml;
  *  5. a ppt/presentation.xml slide-list entry whose slide part is missing;
  *  6. the c16:uniqueId fingerprint of the (deleted) hardcoded data-label
@@ -35,9 +36,8 @@ import {
  * `knownIssues` are pre-existing library behaviors that PowerPoint tolerates.
  * They are reported for future cleanup work but do not fail tests:
  *
- *  - stale relationship entries left behind when copied content is re-targeted
- *    (media dedup, chart/image swaps) — no attribute references them;
- *  - notesSlide relationships to a notesMaster that is never copied;
+ *  - relationships of a part that is out of the deck itself: a slide that is
+ *    not listed any more, or the `_rels` cleanup leaves of a removed chart;
  *  - slide parts orphaned by removeExistingSlides/removeSlide without
  *    `cleanup`, and media/chart parts nothing references anymore.
  *
@@ -189,9 +189,15 @@ export async function checkPptxInvariants(
     }
   }
 
-  // 3. relationship targets resolve — an error when an attribute references
-  //    the relationship, a known issue when the entry is stale
+  // 3. relationship targets resolve
   const targetedParts = new Set<string>();
+  const slidesInDeck = new Set(
+    [...(relsByPart.get('ppt/presentation.xml')?.values() ?? [])]
+      .filter((rel) =>
+        referencedIdsByPart.get('ppt/presentation.xml')?.has(rel.id),
+      )
+      .map((rel) => resolveTarget('ppt/presentation.xml', rel.target)),
+  );
   for (const [owner, rels] of relsByPart) {
     const referenced = referencedIdsByPart.get(owner);
     for (const rel of rels.values()) {
@@ -199,13 +205,17 @@ export async function checkPptxInvariants(
       const resolved = resolveTarget(owner, rel.target);
       targetedParts.add(resolved);
       if (partSet.has(resolved)) continue;
+      const isOut =
+        (owner !== '' && !partSet.has(owner)) ||
+        (/^ppt\/slides\/slide\d+\.xml$/.test(owner) &&
+          !slidesInDeck.has(owner));
       if (referenced?.has(rel.id)) {
         errors.push(
           `${relsPath(owner)}: ${rel.id} → "${rel.target}" is referenced in ` +
             `${owner} but resolves to missing part ${resolved}`,
         );
       } else {
-        knownIssues.push(
+        (isOut ? knownIssues : errors).push(
           `${relsPath(owner)}: stale relationship ${rel.id} → "${rel.target}" ` +
             `(missing part ${resolved}, but nothing references ${rel.id})`,
         );

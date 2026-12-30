@@ -27,7 +27,7 @@ generating output .pptx files.
 ## Quick example
 
 ```ts
-import Automizer, { modify } from 'pptx-templates';
+import { Automizer, modify } from 'pptx-templates';
 
 const automizer = new Automizer({
   // where your template pptx files are coming from:

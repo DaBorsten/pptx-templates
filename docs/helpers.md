@@ -239,7 +239,7 @@ in the repository.
 > it shows the general technique on a realistic property.
 
 ```ts
-import Automizer, { XmlElement } from 'pptx-templates';
+import { Automizer, XmlElement } from 'pptx-templates';
 
 // p:spPr children that must stay AFTER a:ln
 const AFTER_LN = ['a:effectLst', 'a:effectDag', 'a:scene3d', 'a:sp3d', 'a:extLst'];

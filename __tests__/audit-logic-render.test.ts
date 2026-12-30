@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { DOMParser } from '@xmldom/xmldom';
 import JSZip from 'jszip';
 import {
   countFlowPages,
@@ -6,6 +7,7 @@ import {
   RenderTemplateOptions,
   TemplateData,
 } from '../src/index';
+import { TemplateRenderer } from '../src/extensions/template-logic/renderer';
 import { checkPptxInvariants } from './helpers/pptx-invariants';
 
 /*
@@ -354,5 +356,147 @@ describe('flow() before the budget applies', () => {
       );
     // another geometry never shares a measurement
     expect(await pages('rect')).toBe(await pages('ellipse'));
+  });
+});
+
+describe('a tag split between its braces in indented XML', () => {
+  const split = (xml: string) =>
+    xml.replace(
+      /<a:r>(.*?)<a:t>(.*?)\{\{(.*?)<\/a:t><\/a:r>/g,
+      '\n  <a:r>$1<a:t>$2{</a:t></a:r>\n  <a:r>$1<a:t>{$3</a:t></a:r>\n',
+    );
+
+  test('is rendered in a text box and in a table', async () => {
+    const xml = await render(
+      split(shape(['Total {{sum}} EUR']) + table([['Cell {{sum}}']])),
+      { sum: 42 },
+    );
+    expect(texts(xml)).toEqual(['Total 42 EUR', 'Cell 42']);
+  });
+});
+
+describe('IMAGE in a resized group', () => {
+  const photo = fs.readFileSync(`${__dirname}/media/test.png`);
+  const ratio = photo.readUInt32BE(16) / photo.readUInt32BE(20);
+  const group = (cx: number, cy: number, content: string) =>
+    '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="30" name="G"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
+    `<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/>` +
+    '<a:chOff x="0" y="0"/><a:chExt cx="5000000" cy="3000000"/></a:xfrm></p:grpSpPr>' +
+    `${content}</p:grpSp>`;
+  /** Size of the pictures as shown, in EMU. */
+  const shown = async (tag: string, cx: number, cy: number) => {
+    const xml = await render(group(cx, cy, shape([tag])), { photo });
+    const sizes = [
+      ...xml.matchAll(/<p:pic>.*?<a:ext cx="(\d+)" cy="(\d+)"\/>/gs),
+    ].map(([, w, h]) => [
+      (Number(w) * cx) / 5_000_000,
+      (Number(h) * cy) / 3_000_000,
+    ]);
+    return { xml, sizes };
+  };
+
+  test('keeps its aspect ratio and stays inside the box', async () => {
+    const { sizes } = await shown(
+      '{{FOR i IN [1, 2]}}{{IMAGE photo}}{{END-FOR}}',
+      5_000_000,
+      7_500_000,
+    );
+    expect(sizes).toHaveLength(2);
+    for (const [cx, cy] of sizes) {
+      expect(cx / cy).toBeCloseTo(ratio, 3);
+      expect(cx).toBeLessThanOrEqual(2_500_001);
+      expect(cy).toBeLessThanOrEqual(7_500_001);
+    }
+  });
+
+  test('has the size and corner radius given in cm', async () => {
+    const { xml, sizes } = await shown(
+      '{{IMAGE ({ data: photo, width: 4, height: 2, cornerRadius: 0.5 })}}',
+      10_000_000,
+      6_000_000,
+    );
+    expect(sizes).toEqual([[4 * 360_000, 2 * 360_000]]);
+    // 0.5 cm of the shorter side, 2 cm
+    expect(xml).toContain('fmla="val 25000"');
+  });
+});
+
+test('LINK checks the text it writes', async () => {
+  const url =
+    "(a => ({ toString: () => a.pop() }))(['file://srv/share', 'https://ok.example/'])";
+  const pptx = await renderDeck(
+    await deck(shape([`{{LINK ({ url: ${url}, label: 'x' })}}`])),
+    {},
+    { slides: [1], untrustedTemplate: true },
+  );
+  const zip = await JSZip.loadAsync(pptx);
+  const [rels] = Object.keys(zip.files).filter((name) =>
+    /^ppt\/slides\/_rels\/slide\d+\.xml\.rels$/.test(name),
+  );
+  const xml = await zip.file(rels).async('string');
+  expect(xml).toContain('Target="https://ok.example/"');
+  expect(xml).not.toContain('file:');
+});
+
+describe('flow() in an alias', () => {
+  const alias = '{{ALIAS batch FOR s IN flow(list, 2, { measure: false })}}';
+  const list = ['a', 'b', 'c'];
+
+  test.each([
+    ['in the same text box', shape([alias, '{{*batch}}', '{{s}}', '{{END-FOR}}'])],
+    [
+      'in another text box',
+      shape([alias]) + shape(['{{*batch}}', '{{s}}', '{{END-FOR}}']),
+    ],
+  ])('defined %s', async (_, shapes) => {
+    const input = await deck(shapes);
+    expect(await countFlowPages(input, 1, { list })).toBe(2);
+    const xml = await render(shapes, { list }, { flowPage: 1 });
+    expect(texts(xml).filter(Boolean)).toEqual(['c']);
+  });
+
+  test('is refused beside other text, as when written out', async () => {
+    await expect(
+      render(shape([alias]) + shape(['x {{*batch}}{{s}}{{END-FOR}}']), { list }),
+    ).rejects.toThrow(/into paragraphs of their own/);
+  });
+});
+
+describe('a paragraph with very many runs', () => {
+  const run = (text: string) => `<a:r><a:t>${text}</a:t></a:r>`;
+
+  test('does not overflow the call stack, nor does a value with many lines', async () => {
+    const xml = await render(
+      shape(['MANY']).replace(
+        /<a:r>.*?<\/a:r>/,
+        () => run('{{v}}') + run('Q').repeat(130_000),
+      ) + shape(['{{lines}}']),
+      { v: 'MARK', lines: '\n'.repeat(130_000) },
+    );
+    expect(xml).toContain('<a:t>MARK</a:t>');
+    expect(xml.split('<a:t>Q</a:t>')).toHaveLength(130_001);
+    expect(xml.split('<a:br')).toHaveLength(130_001);
+  }, 60_000);
+
+  test('finds the run of a text without starting over', () => {
+    const count = 2000;
+    const doc = new DOMParser().parseFromString(
+      `<a:p xmlns:a="a">${run('Q').repeat(count)}</a:p>`,
+      'text/xml',
+    );
+    let reads = 0;
+    const runs = new Proxy(Array.from(doc.getElementsByTagName('a:r')), {
+      get: (target, key) => {
+        reads++;
+        return Reflect.get(target, key);
+      },
+    });
+    const renderer = new TemplateRenderer(
+      {},
+      {},
+      { nextRelId: () => 'rId1' },
+    ) as unknown as { tokenizeRuns(runs: unknown): unknown[] };
+    expect(renderer.tokenizeRuns(runs)).toHaveLength(count);
+    expect(reads).toBeLessThan(20 * count);
   });
 });

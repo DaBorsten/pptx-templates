@@ -1,5 +1,6 @@
 import { XmlElement } from '../types/xml-types';
 import { XmlHelper } from './xml-helper';
+import { PptPaths } from './ppt-paths';
 import { XmlRelationshipHelper } from './xml-relationship-helper';
 import { log } from './logger';
 import IArchive from '../interfaces/iarchive';
@@ -9,7 +10,11 @@ import { Target } from '../types/types';
  * Hyperlink processing utilities
  */
 export class HyperlinkProcessor {
-  private static readonly HYPERLINK_TAG = 'a:hlinkClick';
+  private static readonly HYPERLINK_TAGS = [
+    'a:hlinkClick',
+    'a:hlinkHover',
+    'a:hlinkMouseOver',
+  ];
   private static readonly RELATIONSHIP_ATTRIBUTE = 'r:id';
 
   // The only relationship Types an a:hlinkClick may legitimately resolve to:
@@ -34,7 +39,9 @@ export class HyperlinkProcessor {
       const shapeProps = element.getElementsByTagName('p:cNvPr');
       for (let i = 0; i < shapeProps.length; i++) {
         const prop = shapeProps[i];
-        const shapeHyperlinks = prop.getElementsByTagName(this.HYPERLINK_TAG);
+        const shapeHyperlinks = this.HYPERLINK_TAGS.flatMap((tag) =>
+          Array.from(prop.getElementsByTagName(tag)),
+        );
         for (let j = 0; j < shapeHyperlinks.length; j++) {
           hyperlinks.push(shapeHyperlinks[j]);
         }
@@ -42,7 +49,9 @@ export class HyperlinkProcessor {
 
       // Find hyperlinks in text runs (text-level hyperlinks)
       // Only look for hyperlinks that actually exist, don't process all text runs
-      const allHyperlinks = element.getElementsByTagName(this.HYPERLINK_TAG);
+      const allHyperlinks = this.HYPERLINK_TAGS.flatMap((tag) =>
+        Array.from(element.getElementsByTagName(tag)),
+      );
       for (let i = 0; i < allHyperlinks.length; i++) {
         const hlink = allHyperlinks[i];
         // Check if this hyperlink is in a text run (has a:rPr as parent)
@@ -231,7 +240,7 @@ export class HyperlinkProcessor {
     }
 
     const relationshipMap = new Map<string, string>();
-    const processedTargets = new Set<string>();
+    const processedTargets = new Map<string, string>();
 
     for (let i = 0; i < hyperlinkRIds.length; i++) {
       const rId = hyperlinkRIds[i];
@@ -263,19 +272,7 @@ export class HyperlinkProcessor {
           let newRId: string;
 
           if (processedTargets.has(relationshipKey)) {
-            const existingRels =
-              targetRelXml.getElementsByTagName('Relationship');
-            for (let k = 0; k < existingRels.length; k++) {
-              const existingRel = existingRels[k];
-              if (
-                existingRel.getAttribute('Type') === relType &&
-                existingRel.getAttribute('Target') === target &&
-                existingRel.getAttribute('TargetMode') === targetMode
-              ) {
-                newRId = existingRel.getAttribute('Id') || '';
-                break;
-              }
-            }
+            newRId = processedTargets.get(relationshipKey);
           } else {
             newRId = await XmlRelationshipHelper.getNextRelId(
               targetArchive,
@@ -295,7 +292,15 @@ export class HyperlinkProcessor {
             }
 
             targetRelXml.documentElement.appendChild(newRelationship);
-            processedTargets.add(relationshipKey);
+            processedTargets.set(relationshipKey, newRId);
+            if (relType.endsWith('/slide')) {
+              targetArchive.contentTracker?.slideLinks.push({
+                part: PptPaths.ownerOf(targetSlideRelFile),
+                id: newRId,
+                target,
+                sourceArchive,
+              });
+            }
           }
 
           relationshipMap.set(rId, newRId);

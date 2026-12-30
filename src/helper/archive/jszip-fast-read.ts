@@ -135,9 +135,11 @@ const inflateFailed = (raw: Raw, error: unknown): undefined => {
   return undefined;
 };
 
-// maxOutputLength must be at least 1; an empty part inflates to 0 bytes
+// maxOutputLength must be at least 1; an empty part inflates to 0 bytes.
+// chunkSize: one buffer that holds a small part (at least 64), not 16 KB
 const inflateOptions = (raw: Raw): zlib.ZlibOptions => ({
   maxOutputLength: Math.max(raw.size, 1),
+  chunkSize: Math.min(Math.max(raw.size + 1, 64), SYNC_INFLATE_MAX + 1),
 });
 
 const inflateSync = (raw: Raw): Buffer | undefined => {

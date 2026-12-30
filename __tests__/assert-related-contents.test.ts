@@ -279,7 +279,7 @@ describe('assertRelatedContents leaves alone what is not missing', () => {
     expect(warnings).toEqual([]);
   });
 
-  test('the leftover relationship of a modified chart', async () => {
+  test('a modified chart, whose source relationship is gone', async () => {
     const output = `assert-related-contents-chart.test.pptx`;
     const { warnings, logger } = collectWarnings();
     const data = <ChartData>(<unknown>{
@@ -300,14 +300,12 @@ describe('assertRelatedContents leaves alone what is not missing', () => {
       })
       .write(output);
 
-    // The relationship of the source chart is still on the slide, and no
-    // element refers to it.
     const leftover = (
       await expectXml(output, 'ppt/slides/_rels/slide2.xml.rels')
     )
       .elements('Relationship')
       .find((rel) => rel.getAttribute('Id') === 'rId2');
-    expect(leftover.getAttribute('Target')).toBe('../charts/chart4.xml');
+    expect(leftover).toBeUndefined();
     expect(
       (await expectXml(output, 'ppt/slides/slide2.xml')).raw(),
     ).not.toContain('r:id="rId2"');

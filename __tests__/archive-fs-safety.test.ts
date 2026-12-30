@@ -6,6 +6,7 @@ import Automizer from '../src/automizer';
 import { NullLogger } from '../src/helper/logger';
 import * as platform from '../src/platform';
 import { compressFolder } from '../src/helper/jszip-helper';
+import { makeDirIfNotExists } from '../src/helper/file-helper';
 
 const templates = `${__dirname}/pptx-templates`;
 const outputDir = `${__dirname}/pptx-output`;
@@ -234,4 +235,54 @@ test('compressFolder opens one part at a time (no EMFILE on big decks)', async (
     spy.mockRestore();
   }
   expect(maxOpen).toBe(1);
+});
+
+test('fs mode: an edit that keeps size and mtime is another template', async () => {
+  const baseDir = path.join(tmp, 'cache');
+  const file = path.join(tmp, 'deck.pptx');
+  const time = new Date('2026-01-01T00:00:00Z');
+  const save = async (text: string) => {
+    const zip = await JSZip.loadAsync(
+      fs.readFileSync(path.join(templates, 'threeSlidePres.pptx')),
+    );
+    const slide = await zip.file('ppt/slides/slide2.xml')!.async('string');
+    expect(slide).toContain('Slide 2');
+    zip.file('ppt/slides/slide2.xml', slide.replace('Slide 2', text));
+    // stored: the same size
+    fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
+    fs.utimesSync(file, time, time);
+    return fs.statSync(file).size;
+  };
+  const render = async () => {
+    await fsAutomizer(baseDir).loadRoot(file).write('fs-same-mtime.pptx');
+    const zip = await JSZip.loadAsync(
+      fs.readFileSync(path.join(outputDir, 'fs-same-mtime.pptx')),
+    );
+    return zip.file('ppt/slides/slide2.xml')!.async('string');
+  };
+  const size = await save('Slide A');
+  expect(await render()).toContain('Slide A');
+  expect(await save('Slide B')).toBe(size);
+  expect(await render()).toContain('Slide B');
+});
+
+test('fs mode: parallel first runs leave one extracted copy', async () => {
+  const baseDir = path.join(tmp, 'cache');
+  await Promise.all(
+    [1, 2, 3, 4].map((n) =>
+      fsAutomizer(baseDir)
+        .loadRoot('threeSlidePres.pptx')
+        .write(`fs-parallel-${n}.pptx`),
+    ),
+  );
+  expect(fs.readdirSync(path.join(baseDir, 'templates'))).toHaveLength(1);
+});
+
+test('fs mode: a folder another process has just made is no error', () => {
+  const spy = jest.spyOn(platform, 'existsSync').mockReturnValue(false);
+  try {
+    expect(() => makeDirIfNotExists(tmp)).not.toThrow();
+  } finally {
+    spy.mockRestore();
+  }
 });

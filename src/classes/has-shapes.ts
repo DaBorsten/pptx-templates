@@ -242,10 +242,11 @@ export default class HasShapes {
 
   /**
    * Asynchronously retrieves one element from the slide.
-   * @params selector Use shape name or creationId to find the shape
+   * @params selector Use shape name or creationId to find the shape, or both
+   * in an object, with `nameIdx` for the n-th shape of a name
    * @returns {Promise<ElementInfo>} A promise that resolves an ElementInfo object.
    */
-  async getElement(selector: string): Promise<ElementInfo> {
+  async getElement(selector: FindElementSelector): Promise<ElementInfo> {
     const xmlSlideHelper = await this.getSlideHelper();
     return xmlSlideHelper.getElement(selector);
   }

@@ -1,3 +1,4 @@
+import { refAndRest } from './data-model';
 import { JsonSchema } from './types';
 
 /** Where a tag reads a path. */
@@ -48,6 +49,8 @@ type TreeNode = {
    * refers to itself has no end.
    */
   fill?: () => void;
+  /** The schemas it was built from, if from nothing else. */
+  from?: Set<JsonSchema>;
 };
 
 const expand = (n: TreeNode): TreeNode => {
@@ -77,9 +80,12 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
 const merge = (a: TreeNode | undefined, b: TreeNode | undefined) => {
   if (!a) return b;
   if (!b) return a;
+  // The same schema again (two branches that refer to it) adds nothing
+  if (a.from && b.from && [...b.from].every((s) => a.from.has(s))) return a;
   const rank = { leaf: 0, array: 1, object: 2 };
   const result = node(rank[a.kind] >= rank[b.kind] ? a.kind : b.kind);
   result.open = a.open || b.open;
+  if (a.from && b.from) result.from = new Set([...a.from, ...b.from]);
   const fill = () => {
     for (const source of [expand(a), expand(b)]) {
       source.children.forEach((child, key) =>
@@ -116,9 +122,12 @@ const fromData = (value: unknown): TreeNode => {
 };
 
 const fromSchema = (root: JsonSchema): TreeNode => {
+  const combined = new Map<JsonSchema, JsonSchema>();
   const resolve = (schema: JsonSchema): JsonSchema | undefined => {
     let current = schema;
     for (let i = 0; current?.$ref && i < 20; i++) {
+      const both = refAndRest(current, combined);
+      if (both) return both;
       if (!current.$ref.startsWith('#')) return undefined;
       let target: unknown = root;
       for (const segment of current.$ref.slice(1).split('/').filter(Boolean)) {
@@ -197,8 +206,10 @@ const fromSchema = (root: JsonSchema): TreeNode => {
     ]) {
       result = merge(result, build(branch, [...outer, schema]));
     }
-    if (result) return result;
-    return types.length ? node('leaf') : node('leaf', true);
+    result ??= node('leaf', !types.length);
+    // As a branch, it lacks what the schemas around it say
+    result.from = outer.length ? undefined : new Set([schema]);
+    return result;
   };
 
   return build(root);

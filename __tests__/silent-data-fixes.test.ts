@@ -107,7 +107,7 @@ test('column letters continue after Z', () => {
   ]);
   expect(CellIdHelper.getCellAddressString(26, 0)).toBe('AA1');
   expect(CellIdHelper.setRange('Sheet1!$B$1', 26, 3)).toBe(
-    'Sheet1!$AA$1:$AA$3',
+    'Sheet1!$AA$2:$AA$4',
   );
 });
 

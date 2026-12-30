@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import vm from 'vm';
 import JSZip from 'jszip';
 import { renderDeck, templateDataSkeleton } from '../src/index';
 import { runCli } from '../src/extensions/cli';
@@ -47,6 +48,17 @@ beforeEach(() => {
   fs.writeFileSync(path.join(dir, 'images', 'standard.png'), feather);
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+test('a buffer of another realm (an iframe) is the picture', async () => {
+  const foreign = vm.runInNewContext(`new Uint8Array(${png.length})`);
+  foreign.set(png);
+  expect(foreign instanceof Uint8Array).toBe(false);
+  const pptx = await deckWith('{{IMAGE logo}}');
+  for (const logo of [foreign, foreign.buffer]) {
+    const [file] = await media(await renderDeck(pptx, { logo }));
+    expect(file.equals(png)).toBe(true);
+  }
+});
 
 test('a Buffer or data URL is the picture, its type from the first bytes', async () => {
   const pptx = await deckWith('{{IMAGE logo}}');

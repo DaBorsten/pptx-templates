@@ -265,3 +265,110 @@ test('an expression has a length limit', () => {
     /More than 10000 characters/,
   );
 });
+
+describe('a search in a list of texts', () => {
+  test.each(['includes', 'indexOf', 'lastIndexOf'])(
+    '%s counts the characters it compares',
+    (method) => {
+      const rows = Array.from({ length: 2000 }, () => 'a'.repeat(150_000));
+      expect(() =>
+        evaluate(`rows.${method}(y)`, { rows, y: `${'a'.repeat(149_999)}b` }),
+      ).toThrow(/evaluation steps/);
+      // a text of another length is not compared
+      expect(evaluate(`rows.includes('aa')`, { rows })).toBe(false);
+    },
+  );
+
+  test.each([
+    ['links that differ at the end', '', 60],
+    ['long texts that differ at the start', ' Lorem ipsum'.repeat(80), 4],
+  ])('2000 %s can be searched for duplicates', (_name, rest, digits) => {
+    const links = Array.from(
+      { length: 2000 },
+      (_, i) =>
+        `https://example.com/${String(i % 1500).padStart(digits, '0')}${rest}`,
+    );
+    expect(
+      evaluate('links.filter((x, i) => links.indexOf(x) === i).length', {
+        links,
+      }),
+    ).toBe(1500);
+  });
+
+  test('short ids stay cheap: 3000 searched for in 3000', () => {
+    const id = (i: number) => String(i).padStart(64, '0');
+    const known = Array.from({ length: 3000 }, (_, i) => id(i));
+    const ids = Array.from({ length: 3000 }, (_, i) => id(i + 1500));
+    const budget = { steps: 1e9, output: 1e9 };
+    const data: Record<string, unknown> = { known, ids };
+    const found = new TemplateExpression(
+      'ids.filter(i => known.includes(i)).length',
+    ).evaluate(
+      { lookup: (name) => ({ found: true, value: data[name] }) },
+      { budget },
+    );
+    expect(found).toBe(1500);
+    expect(1e9 - budget.steps).toBeLessThan(100_000);
+  });
+});
+
+test('join is refused before a long separator fills the memory', () => {
+  // converted once per join: the native call must not be reached
+  const list = Array.from({ length: 400 }, () => '');
+  const join = jest.fn(() => 'x');
+  Object.defineProperty(list, 0, { get: () => ({ toString: join }) });
+  expect(() =>
+    evaluate(`list.join('s'.repeat(1000000))`, { list }),
+  ).toThrow(/characters or list items/);
+  expect(join).not.toHaveBeenCalled();
+  expect(evaluate(`[1, 2, 3].join()`)).toBe('1,2,3');
+  expect(evaluate(`[1, 2, 3].join(0)`)).toBe('10203');
+});
+
+describe('functions that change the object they are given', () => {
+  test('cannot change objects of the application', () => {
+    const helpers = { ada: 1 };
+    const data = { Object, helpers, list: [helpers], assign: Object.assign };
+    const { keys } = Object;
+    const targets = [
+      'Object',
+      'Object.keys',
+      '({}).hasOwnProperty',
+      'helpers',
+      'list[0]',
+      '[helpers].at(0)',
+    ];
+    try {
+      for (const target of targets) {
+        for (const call of [
+          `Object.assign(${target}, { keys: 1 })`,
+          `assign(${target}, { keys: 1 })`,
+          `[{ keys: 1 }].reduce(Object.assign, ${target})`,
+          `Object.freeze(${target})`,
+          `[${target}].map(Object.freeze)`,
+        ]) {
+          expect(() => evaluate(call, data)).toThrow(/written in the template/);
+        }
+      }
+      expect(Object.keys).toBe(keys);
+      expect(helpers).toEqual({ ada: 1 });
+      expect(Object.isFrozen(helpers)).toBe(false);
+    } finally {
+      Object.keys = keys;
+    }
+  });
+
+  test('Object.assign still merges into objects of the template', () => {
+    const data = { Object, user: { name: 'Ada' }, rows: [{ a: 1 }, { b: 2 }] };
+    expect(evaluate(`Object.assign({}, user, { age: 36 })`, data)).toEqual({
+      name: 'Ada',
+      age: 36,
+    });
+    expect(evaluate(`rows.reduce((o, r) => Object.assign(o, r), {})`, data)).toEqual(
+      { a: 1, b: 2 },
+    );
+    expect(
+      evaluate(`rows.map(r => Object.assign({ c: 3 }, r))[0]`, data),
+    ).toEqual({ a: 1, c: 3 });
+  });
+});

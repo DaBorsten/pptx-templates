@@ -40,6 +40,8 @@ type TableDirectory = Map<string, { offset: number; length: number }>;
 /** Random access to a font file: partial reads while indexing. */
 type Source = {
   read(offset: number, length: number): Buffer;
+  /** Counts bytes that are read again from what `read` returned. */
+  charge?(bytes: number): void;
   /** Bytes of the file. */
   size: number;
 };
@@ -67,16 +69,21 @@ const bufferSource = (data: Buffer): Source => ({
  * `source`, failing once more than a few times its size has been read. A
  * valid file reads each directory and `name` table once; faces whose
  * structures overlap read the same bytes over and over (a 140 KB
- * collection took 26 s). Grows with the file: no font is too large.
+ * collection took 26 s), and so do names that share their text. Grows with
+ * the file: no font is too large.
  */
 const readingAtMostAFewTimes = (source: Source): Source => {
   let left = 4 * source.size + 65536;
+  const charge = (bytes: number) => {
+    left -= bytes;
+    if (left < 0) throw new Error('not a font file: its tables overlap');
+  };
   return {
     size: source.size,
+    charge,
     read(offset, length) {
       const bytes = source.read(offset, length);
-      left -= bytes.length;
-      if (left < 0) throw new Error('not a font file: its tables overlap');
+      charge(bytes.length);
       return bytes;
     },
   };
@@ -124,24 +131,26 @@ const readTable = (
   return entry ? source.read(entry.offset, entry.length) : undefined;
 };
 
-/** Family names (ID 1, or IDs 1 and 16) from the `name` table, lower case. */
+/** Family names (IDs 1 and 16) from the `name` table, lower case. */
 const familyNames = (
+  source: Source,
   name: Buffer | undefined,
-  ids: number[] = [1, 16],
-): string[] => {
-  if (!name || name.length < 6) return [];
+): Pick<FontFaceInfo, 'families' | 'legacyFamilies'> => {
+  if (!name || name.length < 6) return { families: [], legacyFamilies: [] };
   const count = name.readUInt16BE(2);
   const strings = name.readUInt16BE(4);
-  const result = new Set<string>();
+  const families = new Set<string>();
+  const legacy = new Set<string>();
   for (let i = 0; i < count; i++) {
     const record = 6 + i * 12;
     if (record + 12 > name.length) break;
     const platform = name.readUInt16BE(record);
     const id = name.readUInt16BE(record + 6);
-    if (!ids.includes(id)) continue;
+    if (id !== 1 && id !== 16) continue;
     const length = name.readUInt16BE(record + 8);
     const start = strings + name.readUInt16BE(record + 10);
     const raw = name.subarray(start, start + length);
+    source.charge?.(raw.length);
     let text: string;
     if (platform === 0 || platform === 3) {
       // UTF-16BE
@@ -151,9 +160,12 @@ const familyNames = (
     } else {
       text = raw.toString('latin1');
     }
-    if (text.trim()) result.add(text.trim().toLowerCase());
+    text = text.trim().toLowerCase();
+    if (!text) continue;
+    families.add(text);
+    if (id === 1) legacy.add(text);
   }
-  return [...result];
+  return { families: [...families], legacyFamilies: [...legacy] };
 };
 
 const styleOf = (
@@ -187,8 +199,7 @@ const describe = (whole: Source, file: string): FontFaceInfo[] => {
     return {
       file,
       index,
-      families: familyNames(name),
-      legacyFamilies: familyNames(name, [1]),
+      ...familyNames(source, name),
       ...styleOf(
         readTable(source, tables, 'OS/2'),
         readTable(source, tables, 'head'),

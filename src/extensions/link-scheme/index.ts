@@ -1,4 +1,4 @@
-import { createAsyncContext } from '../../platform';
+import { createAsyncContext, isBrowser } from '../../platform';
 
 /** Schemes an external hyperlink may use without opting in. */
 export const DEFAULT_LINK_SCHEMES = ['http', 'https', 'mailto', 'tel'];
@@ -22,6 +22,21 @@ export const runWithLinkSchemes = <T>(
         fn,
       )
     : fn();
+
+/**
+ * runWithLinkSchemes for what starts a run of its own (an Automizer, the
+ * check of a template). Always a run, also without schemes: the browser
+ * cannot tell the enclosing run from others at the same time, and would
+ * allow what the only one with schemes allows. There, `fn` gets `schemes`
+ * only; in Node also those of the enclosing call.
+ */
+export const startWithLinkSchemes = <T>(
+  schemes: string[] | undefined,
+  fn: () => T,
+): T =>
+  isBrowser
+    ? extraSchemes.run([...new Set(schemes)], fn)
+    : runWithLinkSchemes(schemes, fn);
 
 /**
  * Throws unless `target` uses an allowed scheme. A target without a scheme

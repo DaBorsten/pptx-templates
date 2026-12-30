@@ -445,3 +445,47 @@ test('flowContinue() with an explicit flowPage option', async () => {
     'Item 3',
   ]);
 });
+
+describe('the runs of the notes', () => {
+  const part = 'ppt/notesSlides/notesSlide2.xml';
+  const withRuns = async (runs: string): Promise<Buffer> => {
+    const zip = await JSZip.loadAsync(fs.readFileSync(template));
+    const xml = await zip.file(part).async('string');
+    zip.file(part, xml.replace('<a:r><a:t></a:t></a:r>', () => runs));
+    return zip.generateAsync({ type: 'nodebuffer' });
+  };
+  /** The notes part with `text` in it, as XML. */
+  const notesWith = async (pptx: Buffer, text: string) => {
+    const zip = await JSZip.loadAsync(pptx);
+    const xmls = await Promise.all(
+      zip.file(/^ppt\/notesSlides\/[^/]+\.xml$/).map((f) => f.async('string')),
+    );
+    return xmls.find((xml) => xml.includes(text));
+  };
+
+  test('keep their text and formatting around a split tag', async () => {
+    const pptx = await withRuns(
+      '<a:r><a:rPr b="1"/><a:t>Bold{{HIDE-SLIDE off}}</a:t></a:r><a:br/>' +
+        '<a:r><a:t>One{{HIDE-</a:t></a:r><a:r><a:rPr i="1"/><a:t>SLIDE</a:t></a:r>' +
+        '<a:r><a:t> off}}Two</a:t></a:r><a:br/><a:r><a:t>Three</a:t></a:r>',
+    );
+    const out = await renderDeck(pptx, { off: false });
+    expect(await notesWith(out, 'Bold')).toMatch(
+      new RegExp(
+        '<a:rPr b="1"/><a:t>Bold</a:t></a:r><a:br/><a:r><a:t>One</a:t></a:r>' +
+          '<a:r><a:rPr i="1"/><a:t(/>|></a:t>)</a:r><a:r><a:t>Two</a:t></a:r>' +
+          '<a:br/><a:r><a:t>Three</a:t>',
+      ),
+    );
+  });
+
+  test('may hold the tag as CDATA', async () => {
+    const pptx = await withRuns(
+      '<a:r><a:t>Keep <![CDATA[{{HIDE-SLIDE n < 1}}]]></a:t></a:r>',
+    );
+    expect(await isSlideHidden(pptx, 2, { n: 0 })).toBe(true);
+    expect(await deck(await renderDeck(pptx, { n: 0 }))).toHaveLength(2);
+    const kept = await notesWith(await renderDeck(pptx, { n: 1 }), 'Keep ');
+    expect(kept).not.toContain('HIDE-SLIDE');
+  });
+});

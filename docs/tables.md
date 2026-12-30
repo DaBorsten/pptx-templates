@@ -40,15 +40,19 @@ slide.modifyElement('TableDefault', [
 ```
 
 A `background` in a cell's `styles` replaces the fill of the cell, whatever kind
-it is in the template; borders keep their color.
+it is in the template; borders keep their color. A new border without a `color`
+is drawn in the theme's text color.
 
 Data that is **narrower** than the template table trims the table to the data:
-surplus grid columns and their cells are removed, and a row that is shorter than
-the grid is padded with an empty clone of its last cell. Data that is **wider**
+surplus grid columns and their cells are removed. Data that is **wider**
 than the template adds cells by cloning the row's last cell *after* it was
 filled, so a per-cell style applied to that neighbour (colour, bold) carries over
 into the added column. Size template tables to the largest column count you fill,
 or grow them with `expand` (below) before filling.
+
+A data row may have **fewer values** than the others. The template's cells
+without a value keep their text; pass `''` or `null` to clear them. Only where
+the template's row has no cell, an empty clone of its last cell is added.
 
 ## Table helpers
 

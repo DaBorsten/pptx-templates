@@ -100,7 +100,7 @@ export class Chart extends Shape implements IChart, IShapeAction {
     targetTemplate: RootPresTemplate,
     targetSlideNumber: number,
   ): Promise<Chart> {
-    await this.prepare(targetTemplate, targetSlideNumber);
+    await this.setTarget(targetTemplate, targetSlideNumber);
     await this.removeFromSlideTree();
 
     return this;
@@ -150,7 +150,7 @@ export class Chart extends Shape implements IChart, IShapeAction {
         ? await this.readWorkbook()
         : undefined;
 
-    this.applyChartCallbacks(
+    await this.applyChartCallbacks(
       this.callbacks as ChartModificationCallback[],
       this.targetElement,
       chartXml,
@@ -257,6 +257,11 @@ export class Chart extends Shape implements IChart, IShapeAction {
 
   async copyFiles(): Promise<void> {
     await this.copyChartFiles();
+    // a chart without workbook and styles, as LibreOffice writes it
+    if (!this.sourceArchive.fileExists(this.wbRelsPath)) {
+      this.hasWorkbook = false;
+      return;
+    }
 
     const [worksheet] = await XmlRelationshipHelper.getRelationshipItems(
       this.sourceArchive,
@@ -348,6 +353,7 @@ export class Chart extends Shape implements IChart, IShapeAction {
       PptPaths.chartPart(this.subtype, this.targetNumber),
     );
 
+    if (!this.sourceArchive.fileExists(this.wbRelsPath)) return;
     await FileHelper.zipCopy(
       this.sourceArchive,
       PptPaths.chartPartRels(this.subtype, this.sourceNumber),
@@ -500,6 +506,7 @@ export class Chart extends Shape implements IChart, IShapeAction {
   }
 
   async getChartStyles(): Promise<void> {
+    if (!this.sourceArchive.fileExists(this.wbRelsPath)) return;
     const styleTypes = [
       'relTypeChartStyle',
       'relTypeChartColorStyle',

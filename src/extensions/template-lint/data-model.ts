@@ -36,6 +36,33 @@ const typesOf = (schema: JsonSchema): string[] => {
   return types;
 };
 
+const APPLIES_BESIDE_REF = [
+  'properties',
+  'patternProperties',
+  'items',
+  'prefixItems',
+  'allOf',
+  'anyOf',
+  'oneOf',
+] as const;
+
+/**
+ * `$ref` with keywords beside it, which apply as well since draft 2019-09:
+ * the same as an `allOf`. Undefined for a plain `$ref`. `known` keeps the
+ * result, so a schema that refers to itself is recognized.
+ */
+export const refAndRest = (
+  schema: JsonSchema,
+  known: Map<JsonSchema, JsonSchema>,
+): JsonSchema | undefined => {
+  if (!APPLIES_BESIDE_REF.some((key) => schema[key])) return undefined;
+  if (!known.has(schema)) {
+    const { $ref, ...rest } = schema;
+    known.set(schema, { allOf: [{ $ref }, rest] });
+  }
+  return known.get(schema);
+};
+
 /**
  * Answers "does `user.name` exist?" against example data and/or a JSON
  * Schema. Whatever cannot be decided (null in the example, an open schema,
@@ -43,6 +70,8 @@ const typesOf = (schema: JsonSchema): string[] => {
  * certainly missing.
  */
 export class DataModel {
+  private readonly combined = new Map<JsonSchema, JsonSchema>();
+
   constructor(
     private readonly data?: Record<string, unknown>,
     private readonly schema?: JsonSchema,
@@ -143,27 +172,62 @@ export class DataModel {
   private schemaMember(
     input: JsonSchema,
     key: string,
-    depth = 0,
+    searched = new Set<JsonSchema>(),
   ): Known | Missing {
     const schema = this.resolve(input);
-    if (!schema || depth > 20) return ANY;
-
-    const branches = [
-      ...(schema.allOf ?? []),
-      ...(schema.anyOf ?? []),
-      ...(schema.oneOf ?? []),
-    ];
+    if (!schema) return ANY;
     const own = this.ownSchemaMember(schema, key);
-    if (!branches.length || own.kind !== 'missing') return own;
+    const candidates = own.kind === 'missing' ? [...own.candidates] : [];
+    const found = this.withBranches(
+      schema,
+      own.kind === 'missing' ? undefined : own,
+      searched,
+      (branch) => {
+        const result = this.schemaMember(branch, key, searched);
+        if (result.kind !== 'missing') return result;
+        candidates.push(...result.candidates);
+        return undefined;
+      },
+    );
+    return found ?? { ...(own as Missing), candidates };
+  }
 
-    // Found in any branch counts as existing
-    const candidates = [...own.candidates];
-    for (const branch of branches) {
-      const result = this.schemaMember(branch, key, depth + 1);
-      if (result.kind !== 'missing') return result;
-      candidates.push(...result.candidates);
-    }
-    return { ...own, candidates };
+  /**
+   * What a schema itself (`own`) and its branches say together. Found in any
+   * of them counts as existing, and what each allows below it is allowed.
+   */
+  private withBranches(
+    schema: JsonSchema,
+    own: Known | undefined,
+    searched: Set<JsonSchema>,
+    search: (branch: JsonSchema) => Known | undefined,
+  ): Known | undefined {
+    if (own?.kind === 'any') return own;
+    searched.add(schema);
+    const found = new Set<JsonSchema>();
+    if (own?.kind === 'schema') found.add(own.schema);
+    const collect = (branches: JsonSchema[] = []): boolean => {
+      let open = false;
+      for (const branch of branches) {
+        // Searched already (it refers to itself): it adds nothing
+        if (searched.has(this.resolve(branch))) continue;
+        const result = search(branch);
+        if (result?.kind === 'any') open = true;
+        if (result?.kind === 'schema') found.add(result.schema);
+      }
+      return open;
+    };
+    const open = collect(schema.allOf);
+    // All of these apply, so one that says nothing does not open the others
+    const typed = found.size > 0;
+    const openChoice = [schema.anyOf, schema.oneOf].map(collect).some(Boolean);
+    if (openChoice && !typed) return ANY;
+    if (!found.size) return open ? ANY : undefined;
+    const [first, ...more] = found;
+    return {
+      kind: 'schema',
+      schema: more.length ? { anyOf: [first, ...more] } : first,
+    };
   }
 
   private ownSchemaMember(schema: JsonSchema, key: string): Known | Missing {
@@ -230,36 +294,40 @@ export class DataModel {
   private schemaElement(
     input: JsonSchema,
     index: number,
-    depth = 0,
+    searched = new Set<JsonSchema>(),
   ): Known | undefined {
     const schema = this.resolve(input);
-    if (!schema || depth > 20) return ANY;
+    if (!schema) return ANY;
     const types = typesOf(schema);
+    let own: Known | undefined;
     if (types.includes('array')) {
       const item =
         schema.prefixItems?.[index] ??
         (Array.isArray(schema.items) ? schema.items[index] : schema.items);
-      return item ? { kind: 'schema', schema: item } : ANY;
+      own = item ? { kind: 'schema', schema: item } : ANY;
+    } else if (types.includes('string')) {
+      own = ANY; // a string can be iterated (its characters)
+    } else if (
+      !types.length &&
+      !schema.allOf &&
+      !schema.anyOf &&
+      !schema.oneOf
+    ) {
+      own = ANY;
     }
-    // A string can be iterated (its characters)
-    if (types.includes('string')) return ANY;
-    const branches = [
-      ...(schema.anyOf ?? []),
-      ...(schema.oneOf ?? []),
-      ...(schema.allOf ?? []),
-    ];
-    if (!types.length && !branches.length) return ANY;
-    for (const branch of branches) {
-      const element = this.schemaElement(branch, index, depth + 1);
-      if (element) return element;
-    }
-    return types.includes('null') && types.length === 1 ? ANY : undefined;
+    return (
+      this.withBranches(schema, own, searched, (branch) =>
+        this.schemaElement(branch, index, searched),
+      ) ?? (types.includes('null') && types.length === 1 ? ANY : undefined)
+    );
   }
 
   /** Follows local `$ref`s (`#/$defs/…`, `#/definitions/…`, `#`). */
   private resolve(schema: JsonSchema): JsonSchema | undefined {
     let current = schema;
     for (let i = 0; current?.$ref && i < 20; i++) {
+      const both = refAndRest(current, this.combined);
+      if (both) return both;
       const ref = current.$ref;
       if (!ref.startsWith('#')) return undefined;
       let target: unknown = this.schema;

@@ -191,7 +191,7 @@ export default class ModifyShapeHelper {
 
       // Create the xfrm element
       xfrm = element.ownerDocument.createElement('a:xfrm');
-      spPr.appendChild(xfrm);
+      spPr.insertBefore(xfrm, spPr.firstChild);
     }
 
     // Create a:off element if it doesn't exist
@@ -243,7 +243,7 @@ export default class ModifyShapeHelper {
         const mapped = map[key as keyof typeof map];
         let value = Math.round(pos[key as keyof ShapeCoordinates]);
         // Skip invalid values or unsupported properties
-        if (typeof value !== 'number' || !mapped) return;
+        if (!Number.isFinite(value) || !mapped) return;
         // Ensure value is not negative
         value = value < 0 ? 0 : value;
 
@@ -274,7 +274,7 @@ export default class ModifyShapeHelper {
         const mapped = map[key as keyof typeof map];
         let value = Math.round(pos[key as keyof ShapeCoordinates]);
         // Skip invalid values or unsupported properties
-        if (typeof value !== 'number' || !mapped) return;
+        if (!Number.isFinite(value) || !mapped) return;
 
         // Get current value and add the delta
         const currentValue = xfrm

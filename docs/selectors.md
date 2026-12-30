@@ -205,7 +205,7 @@ pres.addSlide('myTemplate.pptx', 1, async (slide) => {
 When processing an added slide, you might want to apply a modifier to any existing text element. Call `slide.getAllTextElementIds()` for this:
 
 ```ts
-import Automizer, { modify } from 'pptx-templates';
+import { Automizer, modify } from 'pptx-templates';
 
 pres.addSlide('myTemplate.pptx', 1, async (slide) => {
   const elements = await slide.getAllTextElementIds();

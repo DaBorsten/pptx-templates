@@ -24,6 +24,7 @@ const walk = (
   root: Walked,
   tagName: string,
   visit: (el: Walked) => boolean | void,
+  skip?: Set<string>,
 ): void => {
   const any = tagName === '*';
   let n = root.firstChild;
@@ -31,7 +32,7 @@ const walk = (
     if (n.nodeType === 1 && (any || n.tagName === tagName) && visit(n)) {
       return;
     }
-    if (n.firstChild) {
+    if (n.firstChild && !skip?.has(n.tagName)) {
       n = n.firstChild;
       continue;
     }
@@ -72,5 +73,35 @@ export const firstElementByTagName = (
     found = el as unknown as XmlElement;
     return true;
   });
+  return found;
+};
+
+/** Parts of a shape that hold no other shape. */
+const WITHOUT_SHAPES = new Set([
+  'p:cNvPr',
+  'p:spPr',
+  'p:style',
+  'p:txBody',
+  'p:blipFill',
+  'a:tbl',
+]);
+
+/**
+ * `elementsByTagName(root, 'p:cNvPr')`, the names and ids of all shapes,
+ * without looking into their text and formats: a slide is searched for every
+ * element added or modified.
+ */
+export const shapeProperties = (
+  root: XmlDocument | XmlElement,
+): XmlElement[] => {
+  const found: XmlElement[] = [];
+  walk(
+    root as unknown as Walked,
+    'p:cNvPr',
+    (el) => {
+      found.push(el as unknown as XmlElement);
+    },
+    WITHOUT_SHAPES,
+  );
   return found;
 };

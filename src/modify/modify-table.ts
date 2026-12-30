@@ -289,6 +289,8 @@ export class ModifyTable {
     } = {
       modify: [],
       children: {},
+      // optional in the template, created for a style only
+      isRequired: !!(style.background || style.border),
     };
 
     if (style.background) {
@@ -315,7 +317,7 @@ export class ModifyTable {
       if (fill) {
         XmlHelper.remove(fill);
       }
-      ModifyColorHelper.normalizeColorObject(color);
+      color = ModifyColorHelper.normalizeColorObject(color);
       XmlHelper.insertInSchemaOrder(
         tcPr,
         new XmlElements(tcPr, { color }).solidFill(),
@@ -325,38 +327,31 @@ export class ModifyTable {
 
   setCellBorder(style: TableRowStyle) {
     const borders = GeneralHelper.arrayify<Border>(style.border);
-    const sortBorderTags = ['lnB', 'lnT', 'lnR', 'lnL'];
     const modifications: ModificationTags = {};
-    borders
-      .sort((b1, b2) =>
-        sortBorderTags.indexOf(b1.tag) < sortBorderTags.indexOf(b2.tag)
-          ? -1
-          : 1,
-      )
-      .forEach((border) => {
-        const tag = 'a:' + border.tag;
+    borders.forEach((border) => {
+      const tag = 'a:' + border.tag;
 
-        const modifyCell: ModifyCallback[] = [];
+      const modifyCell: ModifyCallback[] = [];
 
-        if (border.color) {
-          modifyCell.push(ModifyColorHelper.solidFill(border.color));
-        }
-        if (border.weight) {
-          modifyCell.push(ModifyXmlHelper.attribute('w', border.weight));
-        }
+      if (border.color) {
+        modifyCell.push(ModifyColorHelper.solidFill(border.color));
+      }
+      if (border.weight) {
+        modifyCell.push(ModifyXmlHelper.attribute('w', border.weight));
+      }
 
-        modifications[tag] = {
-          modify: modifyCell,
+      modifications[tag] = {
+        modify: modifyCell,
+      };
+
+      if (border.type) {
+        modifications[tag].children = {
+          'a:prstDash': {
+            modify: ModifyXmlHelper.attribute('val', border.type),
+          },
         };
-
-        if (border.type) {
-          modifications[tag].children = {
-            'a:prstDash': {
-              modify: ModifyXmlHelper.attribute('val', border.type),
-            },
-          };
-        }
-      });
+      }
+    });
 
     return modifications;
   }
@@ -393,16 +388,16 @@ export class ModifyTable {
 
   adjustWidth() {
     const tableWidth = this.getTableSize('cx');
-    const rowWidth = tableWidth / this.data.body[0]?.values?.length || 1;
+    const colWidth = tableWidth / this.maxCols;
 
-    this.data.body[0]?.values.forEach((cell, c: number) => {
+    for (let c = 0; c < this.maxCols; c++) {
       this.table.modify({
         'a:gridCol': {
           index: c,
-          modify: ModifyXmlHelper.attribute('w', Math.round(rowWidth)),
+          modify: ModifyXmlHelper.attribute('w', Math.round(colWidth)),
         },
       });
-    });
+    }
 
     return this;
   }

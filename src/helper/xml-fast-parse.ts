@@ -25,13 +25,7 @@ import {
 export const parseXmlFast = (xml: string): XmlDocument | undefined => {
   // comments, CDATA, DTDs: found at once, not after most of the work
   if (xml.includes('<!') || !copiesByName()) return undefined;
-  const source = LINE_ENDINGS.test(xml)
-    ? // as xmldom's normalizeLineEndings
-      xml
-        .replace(/\r[\n\u0085]/g, '\n')
-        .replace(/[\r\u0085\u2028\u2029]/g, '\n')
-    : xml;
-  return parse(source) as unknown as XmlDocument | undefined;
+  return parse(normalizeLineEndings(xml)) as unknown as XmlDocument | undefined;
 };
 
 /**
@@ -42,7 +36,13 @@ export const parseXmlFast = (xml: string): XmlDocument | undefined => {
  */
 export const MAX_DEPTH = 256;
 
-const LINE_ENDINGS = /[\r\u0085\u2028\u2029]/;
+/**
+ * Line ends of XML 1.0, which OOXML is. xmldom's own function follows XML
+ * 1.1, where U+0085, U+2028 and U+2029 in a text are line ends too.
+ */
+export const normalizeLineEndings = (xml: string): string =>
+  xml.includes('\r') ? xml.replace(/\r\n?/g, '\n') : xml;
+
 const NS_XML = 'http://www.w3.org/XML/1998/namespace';
 
 const DECLARATION =

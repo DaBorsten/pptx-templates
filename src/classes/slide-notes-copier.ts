@@ -3,6 +3,7 @@ import { PptPaths } from '../helper/ppt-paths';
 import { XmlHelper } from '../helper/xml-helper';
 import { XmlRelationshipHelper } from '../helper/xml-relationship-helper';
 import type HasShapes from './has-shapes';
+import { useNotesMaster } from '../extensions/notes-master';
 
 /**
  * Copies a slide's notesSlide part (if any) and remaps the notesSlide
@@ -23,6 +24,12 @@ export class SlideNotesCopier {
     if (sourceNotesNumber) {
       await this.copySlideNoteFiles(sourceNotesNumber);
       await this.updateSlideNoteFile(sourceNotesNumber);
+      await useNotesMaster(
+        this.host.sourceArchive,
+        this.host.targetTemplate,
+        this.host.contentTypes,
+        PptPaths.notesSlideRels(this.host.targetNumber),
+      );
       await this.host.contentTypes.appendNotesToContentType(
         this.host.targetNumber,
       );
@@ -57,11 +64,13 @@ export class SlideNotesCopier {
       PptPaths.notesSlide(host.targetNumber),
     );
 
-    await FileHelper.zipCopy(
+    // with its pictures
+    await XmlRelationshipHelper.copyPartRels(
       host.sourceArchive,
-      PptPaths.notesSlideRels(sourceNotesNumber),
+      PptPaths.notesSlide(sourceNotesNumber),
       host.targetArchive,
-      PptPaths.notesSlideRels(host.targetNumber),
+      PptPaths.notesSlide(host.targetNumber),
+      `notes-${host.targetNumber}`,
     );
   }
 

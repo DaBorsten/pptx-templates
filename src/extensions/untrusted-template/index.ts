@@ -4,7 +4,7 @@ import { posix } from 'path';
 import { SaxesParser } from 'saxes';
 import { readFastAsync } from '../../helper/archive/jszip-fast-read';
 import { encodingOf, hasXmlName, isXmlPart } from '../limits/xml-part';
-import { assertLinkScheme } from '../link-scheme';
+import { assertLinkScheme, startWithLinkSchemes } from '../link-scheme';
 
 /**
  * renderDeck checks what the data adds (link schemes, escaping), but keeps
@@ -98,7 +98,7 @@ const sourceOf = (rels: string): string =>
 /** What kind of content a relationship brings, or undefined if harmless. */
 const featureOfRelationship = (
   attributes: Record<string, string>,
-  source: string,
+  ofChart: boolean,
   allowedLinkSchemes: string[],
 ): { feature: TemplateFeature; detail: string } | undefined => {
   const { Type: type = '', Target: target = '', TargetMode } = attributes;
@@ -113,7 +113,7 @@ const featureOfRelationship = (
   }
   if (!external) {
     if (OLE_TYPE.test(type)) return { feature: 'oleObjects', detail: target };
-    if (PACKAGE_TYPE.test(type) && !/^ppt\/charts\//.test(source)) {
+    if (PACKAGE_TYPE.test(type) && !ofChart) {
       return { feature: 'oleObjects', detail: `embedded document ${target}` };
     }
     return undefined;
@@ -122,7 +122,10 @@ const featureOfRelationship = (
     return { feature: 'linkedFiles', detail: `linked file ${target}` };
   }
   try {
-    assertLinkScheme(target, allowedLinkSchemes);
+    // not what another render running in the browser allows
+    startWithLinkSchemes([], () =>
+      assertLinkScheme(target, allowedLinkSchemes),
+    );
     return undefined;
   } catch (error) {
     return { feature: 'links', detail: (error as Error).message };
@@ -137,8 +140,8 @@ const PICTURE_ENCODING = /^(us-ascii|iso-8859-\d+|windows-125\d)$/i;
 /** Stops the parser at the root element. */
 const ROOT = Symbol('root');
 
-/** Whether `xml` is a picture: SVG files often have a DTD, which is harmless. */
-const isSvg = (xml: string): boolean => {
+/** The name of the root element; '' if there is none. */
+const rootOf = (xml: string): string => {
   let root = '';
   const parser = new SaxesParser({ xmlns: false });
   parser.on('opentagstart', ({ name }) => {
@@ -148,10 +151,13 @@ const isSvg = (xml: string): boolean => {
   try {
     parser.write(xml).close();
   } catch (error) {
-    if (error !== ROOT) return false;
+    if (error !== ROOT) return '';
   }
-  return /^(\w+:)?svg$/.test(root);
+  return root;
 };
+
+/** Whether `xml` is a picture: SVG files often have a DTD, which is harmless. */
+const isSvg = (xml: string): boolean => /^(\w+:)?svg$/.test(rootOf(xml));
 
 /** The text of an XML part; undefined for a picture or what is no XML. */
 const readXml = async (
@@ -195,6 +201,23 @@ const readXml = async (
   return isSvg(xml) ? undefined : xml;
 };
 
+/**
+ * Whether `part` is a chart. By its content: a layout may be called
+ * `ppt/charts/chart1.xml`. Part names are compared without regard to case,
+ * so every part of that name must be one.
+ */
+const isChart = async (
+  parts: Map<string, JSZip.JSZipObject[]>,
+  part: string,
+): Promise<boolean> => {
+  const files = parts.get(part.toLowerCase()) ?? [];
+  for (const file of files) {
+    const root = rootOf((await readXml(file)) ?? '');
+    if (!/^([^:]+:)?chartSpace$/.test(root)) return false;
+  }
+  return files.length > 0;
+};
+
 /** Everything in the template that `allow` does not list. */
 export const findTemplateRisks = async (
   zip: JSZip,
@@ -213,6 +236,12 @@ export const findTemplateRisks = async (
     if (!allowed.has(feature)) findings.push({ feature, part, detail });
   };
   const names = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
+  const parts = new Map<string, JSZip.JSZipObject[]>();
+  for (const name of names) {
+    const same = parts.get(name.toLowerCase());
+    if (same) same.push(zip.files[name]);
+    else parts.set(name.toLowerCase(), [zip.files[name]]);
+  }
   for (const name of names) {
     if (MACRO_PARTS.test(name)) found('macros', name, 'VBA project');
     if (ACTIVEX_PARTS.test(name)) found('activeX', name, 'ActiveX control');
@@ -226,10 +255,17 @@ export const findTemplateRisks = async (
     const relationships = /\.rels$/i.test(name);
     const types = name === '[Content_Types].xml';
     // Attribute names cannot contain character references. Skip parsing
-    // ordinary slides with no action attributes.
+    // ordinary slides with no action attributes. Not by a pattern for the
+    // attribute: xmldom, which reads the part later, accepts it without
+    // white space before it.
     if (xml.includes('\0')) throw new Error(name + ': invalid XML encoding');
-    if (!relationships && !types && !/\saction\s*=/.test(xml)) continue;
-    const source = relationships ? sourceOf(name) : '';
+    if (!relationships && !types && !xml.includes('action')) continue;
+    // read only for what may be an embedded document; a type written with
+    // character references does not count as a chart's
+    const ofChart =
+      relationships &&
+      /\/package["']/i.test(xml) &&
+      (await isChart(parts, sourceOf(name)));
     // A DOM for an unused part with many small tags can exceed the heap.
     // SAX retains only the open elements and resolves XML references for us.
     const parser = new SaxesParser({ fileName: name, xmlns: false });
@@ -254,7 +290,7 @@ export const findTemplateRisks = async (
       } else if (relationships && local === 'Relationship') {
         const risk = featureOfRelationship(
           attributes,
-          source,
+          ofChart,
           allowedLinkSchemes,
         );
         if (risk) found(risk.feature, name, risk.detail);

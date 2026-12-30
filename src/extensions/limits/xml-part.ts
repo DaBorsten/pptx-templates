@@ -17,6 +17,9 @@ const XML_START = [
   /^(?:\xef\xbb?|\xff|\xfe|(?:\xff\xfe)?(?:[ \t\r\n]\0)*[ \t\r\n]|(?:\xfe\xff)?(?:\0[ \t\r\n])*\0)$/,
 ];
 
+// What each of them starts with: most pictures are ruled out at once
+const FIRST_BYTES = [0x3c, 0x20, 0x09, 0x0d, 0x0a, 0x00, 0xef, 0xff, 0xfe];
+
 const known = new WeakMap<JSZip.JSZipObject, Promise<boolean>>();
 
 const startsAsXml = async (file: JSZip.JSZipObject): Promise<boolean> => {
@@ -27,6 +30,7 @@ const startsAsXml = async (file: JSZip.JSZipObject): Promise<boolean> => {
     return false; // corrupt: nothing can read it
   }
   if (!bytes) return true; // empty, or written by this library
+  if (bytes.length && !FIRST_BYTES.includes(bytes[0])) return false;
   const start = String.fromCharCode(...bytes.subarray(0, 1024));
   return XML_START.some((pattern) => pattern.test(start));
 };
@@ -66,4 +70,19 @@ export const encodingOf = (
 ): 'utf-8' | 'utf-16le' | 'utf-16be' => {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
   return bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+};
+
+/**
+ * The text of an XML part, by its byte order mark. The declaration of a
+ * UTF-16 part becomes UTF-8, which is what the text is written back as.
+ */
+export const decodeXml = (bytes: Uint8Array): string => {
+  const encoding = encodingOf(bytes);
+  const text = new TextDecoder(encoding).decode(bytes);
+  return encoding === 'utf-8'
+    ? text
+    : text.replace(
+        /^(<\?xml\s[^<>]*?\sencoding\s*=\s*)(["'])[^"'<>]*\2/,
+        '$1"UTF-8"',
+      );
 };

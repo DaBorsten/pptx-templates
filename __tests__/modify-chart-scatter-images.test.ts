@@ -39,14 +39,14 @@ test('create presentation, add and modify a scatter chart with embedded point im
 
   // The marker image is related from ppt/charts/_rels only; it must survive
   // `cleanup: true` and the chart's rel must still point at the copy.
-  const rels = await expectXml(outputFile, 'ppt/charts/_rels/chart1.xml.rels');
+  const rels = await expectXml(outputFile, 'ppt/charts/_rels/chart2.xml.rels');
   rels.toHaveAttribute(
     'Relationship',
     'Target',
-    '../media/image1.png-chart-1.png',
+    '../media/image1.png-chart-2.png',
   );
   const zip = await JSZip.loadAsync(
     fs.readFileSync(`${__dirname}/pptx-output/${outputFile}`),
   );
-  expect(zip.file('ppt/media/image1.png-chart-1.png')).not.toBeNull();
+  expect(zip.file('ppt/media/image1.png-chart-2.png')).not.toBeNull();
 });

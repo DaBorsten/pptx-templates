@@ -28,6 +28,7 @@ import {
 } from '../types/xml-types';
 import { modify } from '../index';
 import ModifyChartHelper from '../helper/modify-chart-helper';
+import { C_SER_CHILD_ORDER } from '../helper/xml-elements';
 
 /**
  * Stands in for the first category if there is none: the ranges and counts
@@ -181,6 +182,8 @@ export class ModifyChart {
     this.setValuesByCategory((col) => {
       return {
         'cx:data': {
+          index: col.series,
+          modify: ModifyXmlHelper.attribute('id', col.series),
           children: col.modTags,
         },
       };
@@ -240,6 +243,7 @@ export class ModifyChart {
   setSeries(): void {
     this.columns.forEach((column, colId) => {
       if (column.isStrRef === true) {
+        this.assertSeriesName(column.series);
         this.chart.modify(
           this.series(column.series, {
             ...this.seriesId(column.series),
@@ -251,12 +255,25 @@ export class ModifyChart {
     });
   }
 
+  /** A series without a name has no <c:tx> for the label. */
+  private assertSeriesName(index = 0): void {
+    const series = this.chart.root.getElementsByTagName('c:ser')[index];
+    if (!series || XmlHelper.getFirstDirectChild(series, ['c:tx'])) return;
+
+    const tx = series.ownerDocument.createElement('c:tx');
+    tx.appendChild(series.ownerDocument.createElement('c:v'));
+    XmlHelper.insertInSchemaOrder(series, tx, C_SER_CHILD_ORDER);
+  }
+
   setExtSeries(): void {
     this.columns.forEach((column, colId) => {
       if (column.isStrRef === true) {
         this.chart.modify(
           this.extSeries(column.series, {
             ...this.extSeriesLabel(column.label, colId),
+            'cx:dataId': {
+              modify: ModifyXmlHelper.attribute('val', column.series),
+            },
           }),
         );
       }
@@ -316,6 +333,9 @@ export class ModifyChart {
   sliceExtChartSpace(): void {
     this.chart.modify({
       'cx:plotArea': this.slice('cx:series', this.data.series.length),
+    });
+    this.chart.modify({
+      'cx:chartData': this.slice('cx:data', this.data.series.length),
     });
 
     this.columns
@@ -699,11 +719,16 @@ export class ModifyChart {
 
   seriesLabel = (label: string, series: number): ModificationTags => {
     return {
-      'c:f': {
-        modify: ModifyXmlHelper.range(series + 1),
-      },
-      'c:v': {
-        modify: ModifyTextHelper.content(label),
+      'c:tx': {
+        children: {
+          'c:f': {
+            isRequired: false,
+            modify: ModifyXmlHelper.range(series + 1),
+          },
+          'c:v': {
+            modify: ModifyTextHelper.content(label),
+          },
+        },
       },
     };
   };
@@ -770,7 +795,6 @@ export class ModifyChart {
         isRequired: false,
         children: {
           'a:pPr': {
-            modify: ModifyColorHelper.solidFill(style?.color),
             children: {
               'a:defRPr': {
                 modify: ModifyTextHelper.style(style),

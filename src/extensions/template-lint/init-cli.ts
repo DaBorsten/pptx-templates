@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { CliIO, printable, style } from './cli';
+import { CliIO, optionValue, printable, style } from './cli';
 import { CONFIG_FILE, expandFiles, readConfig, resolveConfig } from './config';
 import { readText } from './json-file';
 import { templateDataSkeleton } from './lint';
@@ -51,14 +51,7 @@ const parseInitArgs = (args: string[]): InitArgs => {
       endOfOptions = true;
       continue;
     }
-    const value = () => {
-      const next = args[++i];
-      // `--data --watch` must not take --watch as the file name
-      if (next === undefined || (next.startsWith('-') && next !== '-')) {
-        throw new Error(`${arg} needs a value`);
-      }
-      return next;
-    };
+    const value = () => optionValue(arg, args[++i]);
     // after `--` everything is a file name
     switch (endOfOptions ? undefined : arg) {
       case '-h':
@@ -150,6 +143,8 @@ const readExisting = (file: string): Record<string, unknown> | undefined => {
 
 /** Replaces `file` in one step, so a failed write leaves the old one. */
 export const writeFile = (file: string, text: string | Buffer): void => {
+  // a link stays, the file it points to is replaced
+  if (fs.existsSync(file)) file = fs.realpathSync(file);
   const temp = `${file}.${process.pid}.tmp`;
   try {
     // wx: never write through a file or symlink someone planted at this name
@@ -192,6 +187,15 @@ const writeData = (
   );
 };
 
+/** Where `file` really is, also if it or its folder does not exist yet. */
+const realPathOf = (file: string): string => {
+  if (fs.existsSync(file)) return fs.realpathSync(file);
+  const parent = path.dirname(file);
+  return parent === file
+    ? file
+    : path.join(realPathOf(parent), path.basename(file));
+};
+
 const configTargets = (
   configFile: string,
   cli: LintTemplateOptions,
@@ -212,14 +216,17 @@ const configTargets = (
   const byData = new Map<string, Target>();
   const notes: string[] = [];
   const base = path.resolve(path.dirname(configFile));
+  const inside = (file: string, folder: string) =>
+    file.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
   for (const job of resolved.jobs) {
     if (!job.dataFile) {
       notes.push(`${job.file} has no "data" in ${configFile}; skipped.`);
       continue;
     }
     const key = path.resolve(job.dataFile);
-    // init writes there: never outside the config's folder ("../x.json")
-    if (!key.startsWith(base + path.sep)) {
+    // init writes there: never outside the config's folder ("../x.json", or
+    // through a link in it)
+    if (!inside(key, base) || !inside(realPathOf(key), realPathOf(base))) {
       throw new Error(
         `${configFile}: "data" ${job.dataFile} is outside the config's folder; init does not write there`,
       );
@@ -250,6 +257,12 @@ export const runInitCommand = async (
   }
   if (!parsed.files.length && !parsed.configFile) {
     if (fs.existsSync(CONFIG_FILE)) {
+      if (parsed.out) {
+        io.stderr(
+          `--out needs a .pptx file: ${CONFIG_FILE} in this folder names the data files itself.\n\n${INIT_USAGE}\n`,
+        );
+        return 2;
+      }
       parsed.configFile = CONFIG_FILE;
     } else {
       io.stderr(
