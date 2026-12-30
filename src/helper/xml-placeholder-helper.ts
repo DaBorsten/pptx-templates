@@ -630,7 +630,7 @@ export default class XmlPlaceholderHelper {
     if (!xfrm) {
       // Create a new transform element
       xfrm = element.ownerDocument.createElement('a:xfrm');
-      spPr.appendChild(xfrm);
+      spPr.insertBefore(xfrm, spPr.firstChild);
     }
 
     // Create or update the offset element (position)

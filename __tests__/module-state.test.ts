@@ -25,10 +25,11 @@ const ALLOWED: Record<string, string> = {
   'extensions/master-ids/index.ts:inOrder': 'weak, by loaded JSZip object',
   'extensions/media-checksum/index.ts:checksums':
     'weak, by loaded JSZip object',
-  'extensions/part-copy/index.ts:crcChecked': 'weak, by loaded JSZip object',
   'extensions/template-logic/budget.ts:budgets': 'weak, by archive',
   'extensions/template-logic/expression.ts:templateFunctions':
     'weak, by function object',
+  'extensions/template-logic/expression.ts:templateObjects':
+    'weak, by the object made',
   'extensions/template-logic/expression.ts:budget':
     'set only during a synchronous evaluate() and restored after it',
   'extensions/template-logic/renderer.ts:expressions':
@@ -36,6 +37,8 @@ const ALLOWED: Record<string, string> = {
   'extensions/template-logic/renderer.ts:elementCounts':
     'weak, by document node',
   'extensions/template-render/prune.ts:loadedRelations':
+    'weak, by loaded JSZip object',
+  'extensions/template-render/prune.ts:withoutSlideLinks':
     'weak, by loaded JSZip object',
   'extensions/template-render/template-cache.ts:templates':
     'the template cache, compared byte by byte on every render',
@@ -45,6 +48,8 @@ const ALLOWED: Record<string, string> = {
     'the template cache, compared byte by byte on every render',
   'extensions/template-render/template-cache.ts:recent':
     'the template cache, bounded by MAX_TEMPLATES and MAX_KEPT_XML',
+  'extensions/template-render/zip-pack.ts:crcChecked':
+    'weak, by the data of a loaded JSZip object',
   'extensions/template-render/zip-pack.ts:tables': 'CRC tables, made once',
   'extensions/text-flow/flow.ts:continuedFrom': 'weak, by document node',
   'extensions/text-flow/fonts.ts:infoCache':

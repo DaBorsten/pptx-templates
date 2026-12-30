@@ -16,6 +16,7 @@ import { log } from './logger';
 import IArchive from '../interfaces/iarchive';
 import { XmlRelationshipHelper } from './xml-relationship-helper';
 import { PptPaths } from './ppt-paths';
+import { shapeProperties } from './xml-find';
 import {
   ContentTypeExtension,
   ContentTypeMap,
@@ -320,15 +321,15 @@ export class XmlHelper {
     name: string,
     nameIdx?: number,
   ): XmlElement {
-    const names = doc.getElementsByTagName('p:cNvPr');
+    const names = shapeProperties(doc);
     let matchCount = 0;
 
     // Default nameIdx to 0 if not provided
     const targetIdx = nameIdx !== undefined ? nameIdx : 0;
 
     for (let i = 0; i < names.length; i++) {
-      const item = names.item(i);
-      if (item && item.getAttribute && item.getAttribute('name') === name) {
+      const item = names[i];
+      if (item.getAttribute('name') === name) {
         // Check if this is the occurrence we're looking for
         if (matchCount === targetIdx) {
           return item.parentNode.parentNode as XmlElement;
@@ -342,11 +343,13 @@ export class XmlHelper {
 
   static findByCreationId(doc: XmlDocument, creationId: string): XmlElement {
     const creationIds = doc.getElementsByTagName('a16:creationId');
+    // getInfo() and getAllTextElementIds() return ids without braces
+    const bare = (id: string) => id?.replace(/[{}]/g, '');
 
     for (const i in creationIds) {
       if (
         creationIds[i].getAttribute &&
-        creationIds[i].getAttribute('id') === creationId
+        bare(creationIds[i].getAttribute('id')) === bare(creationId)
       ) {
         return creationIds[i].parentNode.parentNode.parentNode.parentNode
           .parentNode as XmlElement;

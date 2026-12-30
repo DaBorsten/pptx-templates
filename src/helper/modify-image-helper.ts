@@ -97,7 +97,15 @@ export default class ModifyImageHelper {
           );
         }
 
-        const srcRect = element.getElementsByTagName('a:srcRect')[0];
+        let srcRect = element.getElementsByTagName('a:srcRect')[0];
+        if (!srcRect) {
+          // optional, a picture that was never cropped has none
+          srcRect = element.ownerDocument.createElement('a:srcRect');
+          XmlHelper.insertAfter(
+            srcRect,
+            element.getElementsByTagName('a:blip')[0],
+          );
+        }
         const srcRectLeft = srcRect.getAttribute('l');
         const srcRectTop = srcRect.getAttribute('t');
         const srcRectRight = srcRect.getAttribute('r');

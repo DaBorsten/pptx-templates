@@ -51,13 +51,16 @@ export default class CellIdHelper {
     return letters;
   }
 
+  /**
+   * The range of a column in the sheet `ModifyChart` writes: the label in
+   * row 1, or with `length` the values from row 2 on, wherever the
+   * template's range was.
+   */
   static setRange(range: string, colId: number, length?: number): string {
     // a quoted sheet name may contain an exclamation mark itself
     const separator = range.lastIndexOf('!');
     const sheet = range.slice(0, separator);
-    const spans = range.slice(separator + 1).split(':');
-    const start = spans[0].split('$');
-    const startRow = Number(start[2]);
+    const startRow = length === undefined ? 1 : 2;
 
     const colLetter = CellIdHelper.increment(colId);
 
@@ -67,7 +70,7 @@ export default class CellIdHelper {
       endCell = `:$${colLetter}$${endRow}`;
     }
 
-    const newRange = `${sheet}!$${colLetter}$${start[2]}${endCell}`;
+    const newRange = `${sheet}!$${colLetter}$${startRow}${endCell}`;
     return newRange;
   }
 

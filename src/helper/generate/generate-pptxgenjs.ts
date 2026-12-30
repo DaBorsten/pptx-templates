@@ -48,7 +48,10 @@ export default class GeneratePptxGenJs implements IGenerator {
       if (generate.length) {
         this.countSlides++;
         const pgenSlide = this.appendPptxGenSlide();
-        await this.generateElements(generate, pgenSlide, this.countSlides);
+        // params.pptxGenJs can have slides already, and an auto-paged table
+        // adds more
+        const { slides } = this.generator as unknown as { slides: unknown[] };
+        await this.generateElements(generate, pgenSlide, slides.length);
       }
     }
 

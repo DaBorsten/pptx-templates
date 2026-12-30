@@ -183,6 +183,18 @@ export type ParsedArgs = {
   help: boolean;
 };
 
+/** The value after an option on the command line; throws if there is none. */
+export const optionValue = (option: string, next?: string): string => {
+  // `--data --watch` must not take --watch as the file name; a tag may
+  // start with a dash (`-->`)
+  const isOption = /^--(?:opening|closing)-tag$/.test(option)
+    ? /^--?[a-z]/i.test(next)
+    : next?.startsWith('-') && next !== '-';
+  if (next === undefined || isOption)
+    throw new Error(`${option} needs a value`);
+  return next;
+};
+
 const parseArgs = (args: string[], lintOnly: boolean): ParsedArgs => {
   const parsed: ParsedArgs = {
     files: [],
@@ -198,14 +210,7 @@ const parseArgs = (args: string[], lintOnly: boolean): ParsedArgs => {
       endOfOptions = true;
       continue;
     }
-    const value = () => {
-      const next = args[++i];
-      // `--data --watch` must not take --watch as the file name
-      if (next === undefined || (next.startsWith('-') && next !== '-')) {
-        throw new Error(`${arg} needs a value`);
-      }
-      return next;
-    };
+    const value = () => optionValue(arg, args[++i]);
     // after `--` everything is a file name
     switch (endOfOptions ? undefined : arg) {
       case '-h':
@@ -279,17 +284,20 @@ export type Job = {
   schemaFile?: string;
 };
 
-/** What one run works on, read fresh for every run. */
-type Plan = {
-  jobs: Job[];
-  /** Hints for the user, e.g. config patterns that match nothing. */
-  notes: string[];
+type Watching = {
   /** What `--watch` observes. */
   targets: WatchTarget[];
   /** Number of files shown in the watch footer. */
   watchedCount: number;
   /** Changes when the targets do: then the watcher is rebuilt. */
   key: string;
+};
+
+/** What one run works on, read fresh for every run. */
+type Plan = Watching & {
+  jobs: Job[];
+  /** Hints for the user, e.g. config patterns that match nothing. */
+  notes: string[];
 };
 
 /** Each JSON file is read once per run, even if many decks share it. */
@@ -302,7 +310,14 @@ const jsonReader = () => {
   };
 };
 
-const loadPlan = (parsed: ParsedArgs): Plan => {
+/**
+ * `onWatching` gets what a config file names before any of it is read: a
+ * run that fails on a broken data file must notice when it is fixed.
+ */
+const loadPlan = (
+  parsed: ParsedArgs,
+  onWatching?: (watching: Watching) => void,
+): Plan => {
   const read = jsonReader();
   const load = (dataFile?: string, schemaFile?: string) => ({
     ...(dataFile && { data: read(dataFile, 'data') }),
@@ -332,6 +347,25 @@ const loadPlan = (parsed: ParsedArgs): Plan => {
 
   const config = readConfig(parsed.configFile);
   const resolved = resolveConfig(config, parsed.configFile);
+  const dataFiles = [
+    ...new Set(
+      resolved.jobs.flatMap((j) => [j.dataFile, j.schemaFile]).filter(Boolean),
+    ),
+  ];
+  const watching: Watching = {
+    targets: [
+      ...fileTargets([parsed.configFile, ...dataFiles]),
+      ...resolved.targets,
+    ],
+    watchedCount: 1 + resolved.jobs.length + dataFiles.length,
+    key: JSON.stringify([
+      config,
+      resolved.jobs.map((j) => j.file),
+      dataFiles,
+      resolved.targets.map((t) => t.dir),
+    ]),
+  };
+  onWatching?.(watching);
   if (!resolved.jobs.length) {
     throw new Error(`${parsed.configFile}: no file matches its patterns`);
   }
@@ -348,23 +382,10 @@ const loadPlan = (parsed: ParsedArgs): Plan => {
     ...job,
     options: { ...base, ...load(job.dataFile, job.schemaFile) },
   }));
-  const dataFiles = [
-    ...new Set(jobs.flatMap((j) => [j.dataFile, j.schemaFile]).filter(Boolean)),
-  ];
   return {
     jobs,
     notes: resolved.unmatched.map((pattern) => `No file matches "${pattern}".`),
-    targets: [
-      ...fileTargets([parsed.configFile, ...dataFiles]),
-      ...resolved.targets,
-    ],
-    watchedCount: 1 + jobs.length + dataFiles.length,
-    key: JSON.stringify([
-      config,
-      jobs.map((j) => j.file),
-      dataFiles,
-      resolved.targets.map((t) => t.dir),
-    ]),
+    ...watching,
   };
 };
 
@@ -448,17 +469,24 @@ const planAndRun = async (
   parsed: ParsedArgs,
   run: RunFiles,
   color: boolean,
-): Promise<{ result: CommandRun; plan?: Plan }> => {
+): Promise<{ result: CommandRun; watching?: Watching }> => {
   let plan: Plan;
+  let watching: Watching | undefined;
   try {
-    plan = loadPlan(parsed);
+    plan = loadPlan(parsed, (w) => (watching = w));
   } catch (error) {
     const stderr = `${printable((error as Error).message)}\n`;
-    return { result: { code: 2, stdout: '', stderr, unreadable: true } };
+    return {
+      result: { code: 2, stdout: '', stderr, unreadable: true },
+      watching,
+    };
   }
   const result = await run(plan.jobs, parsed, color);
   const notes = plan.notes.map((note) => `${printable(note)}\n`).join('');
-  return { result: { ...result, stderr: notes + result.stderr }, plan };
+  return {
+    result: { ...result, stderr: notes + result.stderr },
+    watching: plan,
+  };
 };
 
 const delay = (ms: number) =>
@@ -532,16 +560,16 @@ const watchAndRun = (
     };
 
     const runAndReport = async () => {
-      let { result, plan } = await planAndRun(parsed, runFiles, color);
+      let { result, watching } = await planAndRun(parsed, runFiles, color);
       for (let i = 0; result.unreadable && i < timing.retries; i++) {
         if (stopped) return;
         await delay(timing.retryDelayMs);
-        ({ result, plan } = await planAndRun(parsed, runFiles, color));
+        ({ result, watching } = await planAndRun(parsed, runFiles, color));
       }
       if (stopped) return;
-      if (plan) {
-        if (!watch(plan.targets, plan.key)) return;
-        watchedCount = plan.watchedCount;
+      if (watching) {
+        if (!watch(watching.targets, watching.key)) return;
+        watchedCount = watching.watchedCount;
       }
       if (io.clearScreen) io.stdout('\u001b[2J\u001b[3J\u001b[H');
       if (result.stdout) io.stdout(result.stdout);

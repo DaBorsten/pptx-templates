@@ -129,7 +129,8 @@ export default class ModifyHyperlinkHelper {
     }
 
     const run = hyperlinkElement.createTextRun(text);
-    paragraph.appendChild(run);
+    const end = paragraph.getElementsByTagName('a:endParaRPr')[0];
+    paragraph.insertBefore(run, end ?? null);
   }
 
   private static createNewTextStructure(

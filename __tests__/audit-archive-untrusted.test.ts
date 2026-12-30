@@ -28,6 +28,8 @@ const addRel = (zip: JSZip, rels: string, attributes: string) =>
       `<Relationship ${attributes}/></Relationships>`,
     ),
   );
+const names = (zip: JSZip, pattern: RegExp) =>
+  Object.keys(zip.files).filter((name) => pattern.test(name));
 const rejected = (pptx: Buffer, error: RegExp) =>
   expect(renderDeck(pptx, {}, { untrustedTemplate: true })).rejects.toThrow(
     error,
@@ -184,4 +186,49 @@ describe('encodings', () => {
       expect(await checkTemplate(await withRels(change))).toEqual([]);
     }
   });
+});
+
+describe('actions xmldom reads without white space before them', () => {
+  const slide = async (link: string) => {
+    const zip = await deck();
+    await edit(zip, 'ppt/slides/slide1.xml', (xml) =>
+      xml.replace(/<p:cNvPr ([^>]*?)\/>/, `<p:cNvPr $1>${link}</p:cNvPr>`),
+    );
+    return pack(zip);
+  };
+  test.each([
+    '<a:hlinkClick r:id=""action="ppaction://program"/>',
+    '<a:hlinkClick r:id=""\u0085action="ppaction://program"/>',
+    '<a:hlinkClick r:id="" action\u0085="ppaction://program"/>',
+  ])('%j', async (link) => {
+    const pptx = await slide(link);
+    await expect(checkTemplate(pptx)).rejects.toThrow(/slide1\.xml/);
+    await rejected(pptx, /slide1\.xml/);
+  });
+});
+
+test('an embedded document of a layout in ppt/charts is found', async () => {
+  const embed = async (target: string, extra?: string) => {
+    const zip = await deck();
+    const rels = target.replace(/([^/]+)$/, '_rels/$1.rels');
+    zip.file(target, await text(zip, LAYOUT));
+    zip.file(rels, await text(zip, LAYOUT_RELS));
+    zip.file('ppt/embeddings/a.xlsx', 'x');
+    await addRel(
+      zip,
+      rels,
+      `Id="rId99" Type="${REL}/package" Target="../embeddings/a.xlsx"`,
+    );
+    if (extra) zip.file(extra, '<c:chartSpace xmlns:c="urn:c"/>');
+    return checkTemplate(await pack(zip));
+  };
+  const finding = [expect.objectContaining({ feature: 'oleObjects' })];
+  expect(await embed('ppt/charts/chart1.xml')).toEqual(finding);
+  // the same part name for OPC
+  expect(await embed('ppt/charts/chart1.xml', 'ppt/charts/Chart1.xml')).toEqual(
+    finding,
+  );
+  const charts = await deck('SlideWithCharts.pptx');
+  expect(names(charts, /^ppt\/embeddings\//)).not.toHaveLength(0);
+  expect(await checkTemplate(await pack(charts))).toEqual([]);
 });

@@ -49,11 +49,12 @@ export default class TextReplaceHelper {
       this.options.openingTag,
       this.options.closingTag,
     );
-    const paragraphs = this.element.getElementsByTagName('a:p');
+    // snapshots: the loops below add runs, a live list is searched again
+    const paragraphs = Array.from(this.element.getElementsByTagName('a:p'));
     const pattern = this.getRegExp();
 
     for (let p = 0; p < paragraphs.length; p++) {
-      const blocks = paragraphs[p].getElementsByTagName('a:r');
+      const blocks = Array.from(paragraphs[p].getElementsByTagName('a:r'));
 
       for (let r = 0; r < blocks.length; r++) {
         const block = blocks[r];
@@ -140,16 +141,21 @@ export default class TextReplaceHelper {
   }
 
   applyReplacements(replaceTexts: ReplaceText[]): void {
-    const textBlocks = this.element.getElementsByTagName('a:r');
-    const length = textBlocks.length;
+    const textBlocks = Array.from(this.element.getElementsByTagName('a:r'));
 
-    for (let i = 0; i < length; i++) {
-      const textBlock = textBlocks[i];
+    textBlocks.forEach((textBlock, i) => {
+      // only tags of the template: an inserted text may look like one
+      const template = this.getTextElement(textBlock)?.textContent;
+      replaceTexts
+        .filter((item) => template?.includes(this.getTag(item)))
+        .forEach((item) => this.applyReplacement(item, textBlock, i));
+    });
+  }
 
-      replaceTexts.forEach((item) => {
-        this.applyReplacement(item, textBlock, i);
-      });
-    }
+  getTag(replaceText: ReplaceText): string {
+    return (
+      this.options.openingTag + replaceText.replace + this.options.closingTag
+    );
   }
 
   applyReplacement(
@@ -157,8 +163,7 @@ export default class TextReplaceHelper {
     textBlock: XmlElement,
     _currentIndex: number,
   ): void {
-    const replace =
-      this.options.openingTag + replaceText.replace + this.options.closingTag;
+    const replace = this.getTag(replaceText);
     const textNode = this.getTextElement(textBlock);
     const sourceText = textNode.firstChild?.textContent;
 
@@ -200,7 +205,12 @@ export default class TextReplaceHelper {
 
     if (by.style) {
       const styleParent = textNode.parentNode as XmlElement;
-      const styleElement = styleParent.getElementsByTagName('a:rPr')[0];
+      const styleElement =
+        styleParent.getElementsByTagName('a:rPr')[0] ??
+        (styleParent.insertBefore(
+          styleParent.ownerDocument.createElement('a:rPr'),
+          textNode,
+        ) as XmlElement);
       ModifyTextHelper.style(by.style)(styleElement);
     }
   }

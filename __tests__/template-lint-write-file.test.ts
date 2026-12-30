@@ -17,6 +17,22 @@ test('creates and replaces the file', () => {
   expect(fs.readdirSync(dir)).toEqual(['data.json']);
 });
 
+test('a link stays, the file it points to is replaced', () => {
+  const real = path.join(dir, 'real.json');
+  const link = path.join(dir, 'link.json');
+  fs.writeFileSync(real, 'old');
+  try {
+    fs.symlinkSync(real, link);
+  } catch (error) {
+    // Windows without developer mode
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') return;
+    throw error;
+  }
+  writeFile(link, 'new');
+  expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+  expect(fs.readFileSync(real, 'utf8')).toBe('new');
+});
+
 test('does not write through a file planted at the temp name', () => {
   const file = path.join(dir, 'data.json');
   writeFile(file, 'old');

@@ -57,6 +57,12 @@ const ELEMENT_RELATIONSHIPS = [
   'hdphoto',
 ];
 
+/**
+ * Of these, the ones whose copy always gets a relationship of its own: the
+ * one of the source points at a missing part, or at another slide's.
+ */
+const COPIED_AS_NEW = /^(chart|chartEx|diagram\w+)$/;
+
 const RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
@@ -88,10 +94,10 @@ export class XmlRelationshipHelper {
   targets: Target[] = [];
 
   constructor(xml?: XmlDocument, tag?: string) {
+    this.tag = tag || 'Relationship';
     if (xml) {
       this.setXml(xml);
     }
-    this.tag = tag || 'Relationship';
     return this;
   }
 
@@ -120,7 +126,8 @@ export class XmlRelationshipHelper {
 
   setXml(xml: XmlDocument) {
     this.xml = xml;
-    return this;
+    this.xmlTargets = [];
+    return this.readTargets();
   }
 
   getTargetsByPrefix(prefix: string | string[]): Target[] {
@@ -350,9 +357,10 @@ export class XmlRelationshipHelper {
       const type = last(rel.getAttribute('Type').split('/'));
       return (
         rel.getAttribute('TargetMode') !== 'External' &&
-        ![...STRUCTURAL_RELATIONSHIPS, ...ELEMENT_RELATIONSHIPS].includes(
-          type,
-        ) &&
+        (COPIED_AS_NEW.test(type) ||
+          ![...STRUCTURAL_RELATIONSHIPS, ...ELEMENT_RELATIONSHIPS].includes(
+            type,
+          )) &&
         sourceTargets.get(rel.getAttribute('Id')) === rel.getAttribute('Target')
       );
     });
@@ -416,7 +424,9 @@ export class XmlRelationshipHelper {
             PptPaths.media(name),
           );
           rel.setAttribute('Target', `../media/${name}`);
-        } else {
+        } else if (
+          !STRUCTURAL_RELATIONSHIPS.includes(last((type ?? '').split('/')))
+        ) {
           log.warn(
             `${source} relates to ${relTarget} (${type}); ` +
               'copied unchanged, it may not resolve in the output.',

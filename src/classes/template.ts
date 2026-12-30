@@ -19,6 +19,7 @@ import { IMaster } from '../interfaces/imaster';
 import { ILayout } from '../interfaces/ilayout';
 import { IGenerator } from '../interfaces/igenerator';
 import { ROOT_TEMPLATE_ALIAS } from '../constants/constants';
+import { moveToCopies } from '../extensions/slide-references';
 
 /**
  * Shared base for the two template roles: a source template provides
@@ -298,6 +299,7 @@ export class OutputTemplate extends Template implements RootPresTemplate {
         removedRelIds.push(existingSlides[i].getAttribute('r:id'));
       }
 
+      await moveToCopies(this, xml, removeCount);
       XmlHelper.sliceCollection(existingSlides, this.existingSlides, 0);
       XmlHelper.writeXmlToArchive(this.archive, PptPaths.presentation, xml);
 

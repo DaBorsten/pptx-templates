@@ -56,6 +56,8 @@ export default class ModifyTextHelper {
         let run = element.getElementsByTagName('a:r')[0];
         if (!run) {
           run = doc.createElement('a:r');
+          const rPr = first.getElementsByTagName('a:rPr')[0]; // of a field
+          if (rPr) run.appendChild(rPr.cloneNode(true));
           run.appendChild(doc.createElement('a:t'));
         }
         const end = first.getElementsByTagName('a:endParaRPr')[0];
@@ -65,6 +67,9 @@ export default class ModifyTextHelper {
       for (let i = 0; i < length; i++) {
         const paragraph = paragraphs[i];
         if (i === 0) {
+          ['a:br', 'a:fld'].forEach((tag) =>
+            XmlHelper.sliceCollection(paragraph.getElementsByTagName(tag), 0),
+          );
           const blocks = Array.from(paragraph.getElementsByTagName('a:r'));
           const length = blocks.length;
           for (let j = 0; j < length; j++) {
@@ -140,7 +145,11 @@ export default class ModifyTextHelper {
       if (style.isSuperscript !== undefined) {
         ModifyTextHelper.setSuperscript(style.isSuperscript)(element);
       }
-      if (style.isSubscript !== undefined) {
+      // both write `baseline`: `isSubscript: false` must not undo superscript
+      if (
+        style.isSubscript ||
+        (style.isSubscript === false && !style.isSuperscript)
+      ) {
         ModifyTextHelper.setSubscript(style.isSubscript)(element);
       }
       if (style.isStrike !== undefined) {
@@ -200,9 +209,7 @@ export default class ModifyTextHelper {
   static setUnderlined =
     (isUnderlined: boolean) =>
     (element: XmlElement): void => {
-      if (isUnderlined) {
-        element.setAttribute('u', 'sng');
-      }
+      element.setAttribute('u', isUnderlined ? 'sng' : 'none');
     };
 
   /**
@@ -267,7 +274,7 @@ export default class ModifyTextHelper {
     (element: XmlElement): void => {
       if (!color || !color.type) return;
 
-      ModifyColorHelper.normalizeColorObject(color);
+      color = ModifyColorHelper.normalizeColorObject(color);
 
       let highlight = XmlHelper.getFirstDirectChild(element, ['a:highlight']);
       if (!highlight) {
@@ -295,12 +302,15 @@ export default class ModifyTextHelper {
 
         const existingBuFont = pPr.getElementsByTagName('a:buFont')[0];
         if (existingBuFont) {
-          existingBuFont.setAttribute('typeface', font);
+          existingBuFont.setAttribute('typeface', XmlHelper.sanitizeAttr(font));
         }
 
         const existingBuChar = pPr.getElementsByTagName('a:buChar')[0];
         if (existingBuChar) {
-          existingBuChar.setAttribute('char', character);
+          existingBuChar.setAttribute(
+            'char',
+            XmlHelper.sanitizeAttr(character),
+          );
         }
 
         const existingBuBlip = pPr.getElementsByTagName('a:buBlip')[0];

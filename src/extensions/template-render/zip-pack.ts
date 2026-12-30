@@ -1,6 +1,10 @@
 import { Buffer } from 'buffer';
 import JSZip from 'jszip';
-import { knownBytes, readFast } from '../../helper/archive/jszip-fast-read';
+import {
+  knownBytes,
+  readFast,
+  readFastAsync,
+} from '../../helper/archive/jszip-fast-read';
 import { bytesEqual } from '../bytes';
 
 /**
@@ -48,6 +52,7 @@ export const packPptx = async (
   cache?: PackCache,
 ): Promise<Buffer> => {
   const names = partNames(zip);
+  await repairChecksums(zip, names, crc32);
   const same = template ? sameBytes(template) : undefined;
 
   // Each outstanding zlib stream holds native buffers, even when it is
@@ -170,6 +175,44 @@ const isLoaded = (data: unknown): data is Loaded =>
 const DEFLATE = '\x08\x00';
 const STORE = '\x00\x00';
 
+/**
+ * JSZip's loaded data whose bytes match the CRC of their zip header. It is
+ * shared by all copies of a part (../part-copy).
+ */
+export const crcChecked = new WeakSet<object>();
+
+/**
+ * Parts kept as compressed in the template take their CRC over, and JSZip
+ * never checks it: a part with a wrong one is packed again from its bytes.
+ * One at a time, a part can inflate to 1 GB. Rejects for a part that cannot
+ * be read, which would be as unreadable in the deck.
+ */
+const repairChecksums = async (
+  zip: JSZip,
+  names: string[],
+  crc32: (data: Buffer) => number,
+): Promise<void> => {
+  for (const name of names) {
+    const file = zip.files[name];
+    const data = (file as unknown as { _data: unknown })._data;
+    if (!isLoaded(data) || crcChecked.has(data)) continue;
+    let bytes: Uint8Array;
+    try {
+      bytes =
+        knownBytes(file) ??
+        ((await readFastAsync(file, 'nodebuffer', false)) as Buffer) ??
+        (await file.async('uint8array'));
+    } catch (error) {
+      throw new Error(
+        `${name}: damaged in the template (${(error as Error).message})`,
+        { cause: error },
+      );
+    }
+    if (crc32(bufferOf(bytes)) >>> 0 === data.crc32 >>> 0) crcChecked.add(data);
+    else zip.file(name, bytes, { date: file.date });
+  }
+};
+
 /** Parts that deflate well. */
 const XML = /\.(xml|rels|vml)$/i;
 
@@ -270,7 +313,9 @@ const partNames = (zip: JSZip): string[] => {
 export const generateWithJszip = async (zip: JSZip): Promise<Buffer> => {
   // the same part objects: unchanged parts keep their compressed bytes
   const parts = new JSZip();
-  partNames(zip).forEach((name) => (parts.files[name] = zip.files[name]));
+  const names = partNames(zip);
+  await repairChecksums(zip, names, crc32Table);
+  names.forEach((name) => (parts.files[name] = zip.files[name]));
   // 'uint8array': JSZip refuses 'nodebuffer' without a global Buffer
   const bytes = await parts.generateAsync({
     type: 'uint8array',

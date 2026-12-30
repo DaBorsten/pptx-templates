@@ -6,6 +6,213 @@ semver, with the pre-1.0 convention that **breaking changes bump the minor**.
 
 ## [Unreleased]
 
+### Changed
+
+- `Object.assign`, `freeze`, `seal` and `preventExtensions` in a template
+  (possible only if you pass `Object` or the function in) take only an object
+  or list written in the template. Write `Object.assign({}, user, extra)`
+  instead of `Object.assign(user, extra)`.
+- Browser: while an `Automizer` with `allowedLinkSchemes` runs, another one
+  without them no longer gets its schemes, and neither sees its own until the
+  other is done, as documented for overlapping renders. In Node nothing
+  changes.
+- `fs` mode creates missing parent folders of `baseDir`; it failed with
+  `ENOENT`.
+- `renderDeck` rejects a template with a part that cannot be unpacked, and
+  names the part. It copied the damaged part before. Checking the parts costs
+  time with large deflated media: 170 instead of 130 ms for 60 MB. A small
+  template takes 0.2 to 0.4 ms longer, only the first time it is rendered.
+- Slide links of a template follow their slide: `addSlide()` and `addElement()`
+  point them at the first copy of the slide they were made for. If that slide
+  was not added, the link keeps its number, and is removed if the output has no
+  slide of that number.
+- `ModifyCleanupHelper.removeBorder` and `removeBackground` write an explicit
+  "no line" and "no fill". Setting only a line weight afterwards does not bring
+  the line back; set a color, too.
+- `summary.charts` does not count removed charts any more.
+- `getParagraphs()` returns every line break as `\n`, also repeated and leading
+  ones.
+- `modify.htmlToMultiText`, `modify.setMultiText` and `{{HTML}}` keep a theme
+  color of the existing text, with its variant (lighter, darker), as
+  documented. Such text fell back to the color of the layout.
+- A new table border without a `color` is drawn in the theme's text color. It
+  was light green.
+- `isUnderlined: false` removes an underline; it did nothing.
+- The documentation imports the class by its name:
+  `import { Automizer } from 'pptx-templates'`. The default import is not the
+  class in a native ES module of Node.js; elsewhere it works as before.
+- `pptx-templates init --out file.json` without a deck, in a folder with a
+  `pptx-templates.json`, exits with 2. It ignored `--out` and completed the
+  data files of the config.
+- `pptx-templates init` with a config refuses a data file that a link leads out
+  of the config's folder.
+
+### Security
+
+- A template that is given `Object` can no longer change it, or your data,
+  with `Object.assign`. The change stayed after the render and could break
+  later ones.
+- `LINK` checks the link it writes. An object that turned into another text
+  after the check could write a `file:` link past `untrustedTemplate`.
+- `includes`, `indexOf` and `lastIndexOf` on a list count every text they
+  compare against the evaluation limits, and `join` is refused before a long
+  separator fills the memory. Texts of up to 64 characters, such as ids, and
+  texts that differ in their first 64 characters cost no more than before.
+- `renderDeck` no longer ships template slides, unrendered and also when
+  `slides` left them out, that a layout, a master, SmartArt or the outline view
+  links to. Such a link goes to the rendered copy of the slide, or is removed.
+- `checkTemplate` and `untrustedTemplate` find click actions written without
+  ordinary white space before the attribute (the part is refused as malformed
+  XML), and embedded documents of a layout stored in `ppt/charts/`.
+- Browser: `renderDeck`, `checkTemplate` and `Automizer` no longer accept link
+  schemes that only another `Automizer` running at the same time allows.
+- A part with thousands of namespace declarations no longer takes quadratic
+  time to write (a 279 KB template blocked for 46 s).
+- The data of a chart, SmartArt or embedded object that is removed with
+  `removeElement()` leaves the file. The original workbook stayed in the output,
+  also with `cleanup: true`, and also when `setChartData` had filled the chart
+  with other numbers.
+- A font whose thousands of names share the same text is refused at once. A
+  file under 1 MB could block the process for seconds or run it out of memory.
+- `pptx-templates init` does not write outside the config's folder through a
+  link in it.
+
+### Fixed
+
+- A tag split between its two braces is rendered in slides with indented XML;
+  it stayed in the text.
+- `IMAGE` in a resized group keeps its aspect ratio and has the `width`,
+  `height` and `cornerRadius` given in cm.
+- Removing a `HIDE-SLIDE` tag that is split across runs no longer moves the
+  other text of the notes into one run; line breaks and formatting stay.
+- `HIDE-SLIDE` in speaker notes is found when the text is written as CDATA.
+- `flow()` works in a loop started by an alias (`{{*batch}}`), also when the
+  alias is defined in another text box.
+- A paragraph with more than 100,000 runs, or a value with as many lines, no
+  longer fails with "Maximum call stack size exceeded", and very long
+  paragraphs render in linear time.
+- Slides and other parts in UTF-16 are read, as documented; rendering them
+  failed with `missing root element`.
+- A template whose package parts (`.rels`, `[Content_Types].xml`) use a
+  namespace prefix gave a deck without slides, or with most parts missing.
+- U+2028, U+2029 and U+0085 in template text became line feeds.
+- `renderDeck`, `checkTemplate`, `countFlowPages` and `{{IMAGE}}` accept an
+  `ArrayBuffer` of another realm, such as an iframe.
+- `renderDeck` writes the right checksum for a part whose checksum in the
+  template is wrong.
+- `fs` mode: an edited template with the same size and modification time gave
+  the old deck. Extracted templates are now told apart by their content.
+- `fs` mode: several processes starting with a new `baseDir` failed with
+  `EEXIST`, and parallel first runs left temporary copies of the template.
+- PowerPoint refused decks made from a template with a custom show or with
+  slides listed in its outline view, after `renderDeck`, `removeExistingSlides`
+  or `removeSlides()`. `renderDeck` moves custom shows and sections to the
+  rendered slides; entries of slides that are gone are removed.
+- Sections keep their slides when slides are renumbered or sorted.
+- `addElement()` of a shape with one link ignored its callbacks and refused
+  link targets that templates may have. Links on mouse-over are copied; their
+  relationship was missing, and PowerPoint refused the deck.
+- Action buttons ("next slide") can be added, modified and removed.
+- `{ name, nameIdx }` changed or removed the first shape of that name instead
+  of the n-th.
+- Creation ids work as selectors as `getInfo()` and `getAllTextElementIds()`
+  return them, without braces. `slide.getElement()` accepts selector objects.
+- Asynchronous callbacks on charts are awaited. A rejected one makes `write()`
+  fail like any other, or is logged with `continueOnError`; it ended the
+  process.
+- `addSlide()` copies the pictures of notes pages and, if the root has none,
+  the notes master.
+- Charts without a relationship part (LibreOffice) no longer make `write()`
+  fail.
+- `removeElement()` of an OLE object of PowerPoint 2007 failed if source and
+  output slide had different numbers.
+- Added shapes get a free shape id; connectors in the same element follow.
+- No relationships to missing parts stay behind after copying charts and
+  SmartArt, or after `cleanup` removed a picture.
+- `removeBorder`, `removeBackground` and `removeEffects` work on shapes with a
+  theme style, and `removeEffects` keeps a shape's own fill color.
+  `clearTextUnderlineToBold` and `clearTextItalicsToBold` leave text alone that
+  is not underlined or italic (`u="none"`, `i="0"`).
+- `mergeIntoSlideLayout()` lost the position of placeholders with their own
+  fill or outline.
+- `slide.generate()` works with a PptxGenJS instance that has slides, and on
+  slides after an auto-paged table.
+- A deck whose slides were all removed is loaded as empty. `write()` returns
+  its counts also if nothing was added. Ids of masters and layouts stay in the
+  valid range.
+- `getParagraphs()` read `u="none"` as underlined and missed `b="true"`.
+- `XmlRelationshipHelper` finds the targets of the document it was given;
+  `getNamedElements(['p:sp'])` works as documented.
+- Slides with hundreds of elements are faster: 800 generated shapes on one
+  slide take 0.6 s instead of 2.6 s, `getInfo()` 0.08 s instead of 0.5 s.
+- Setting a color replaces the fill of the element. Table borders that were
+  switched off, chart series with a gradient and backgrounds with a picture
+  got a second fill, which PowerPoint can refuse, and text with an outline had
+  its outline colored.
+- `setTable`: values, backgrounds and borders of cells without a text body or
+  without cell properties are no longer lost. New borders are in schema order.
+  The columns fit the table if the first row is shorter than the others.
+- `setExtendedChartData` with several series gave all of them the values of
+  the last one, and PowerPoint refused the file.
+- `setChartData`: the ranges match the workbook if the template's data does
+  not start in A1 or its references are relative. A series without a name gets
+  its label instead of losing its first category.
+- `setChartScatter` and `setChartBubbles` accept `null` as a point, and
+  `setExtendedChartData` fills points that are empty in the template.
+- `setDataLabelAttributes` and the label style of a series change the labels
+  of the series, not that of its first separately formatted point.
+- `setChartTitle` replaces the whole title, and no longer renames an axis if
+  the chart has no title.
+- `setWaterFallColumnTotalToLast(0)` marks the first column, not the last.
+- `read.readWorkbookData` returns `null` for cells Excel left out, instead of
+  moving the rest of the row to the left, and reads texts of formulas, inline
+  texts and errors such as `#N/A` instead of `NaN` or `null`. Large sheets are
+  read in linear time. A sheet that leaves out more than 1,000,000 cells is
+  refused.
+- `replaceText` does not replace tags in the values it inserted, accepts a
+  `style` for text without formatting, and takes linear time.
+- `setText` removes line breaks and fields of the old text.
+- `setBulletList`, `addHyperlink` on an empty text box and `setMultiText` on a
+  shape or cell without a text body write valid XML.
+- `setPosition` and `updatePosition` skip `undefined` and `NaN`, which broke
+  the file, and place the position before the fill.
+- `isSuperscript: true` with `isSubscript: false` is superscript.
+- `htmlToMultiText` drops spaces after a `<br>` and across tags like a
+  browser, and keeps spaces and line breaks in `<pre>`.
+- `setAttribute`, `setBulletType` and `bulletChar` remove characters that XML
+  does not allow; PowerPoint refused the file.
+- `setRelationTargetCover` crops pictures that were never cropped in the
+  template, instead of stretching them.
+- Modifiers no longer change the color and border objects passed in; frozen
+  ones failed.
+- `flow()` lost or repeated entries, without a warning, when text around the
+  loop takes a line on some slides only (`{{IF flowPage == 1}}` with an intro,
+  `{{IF flowPage > 1}}` with "continued"). Each slide is now measured with its
+  own text, and with its own number of entries per box.
+- `flow()` measures lines that depend on the place of an entry, such as a
+  separator inside `{{IF $idx > 0}}`. They ran over the edge of the box, or the
+  render failed with a message about paragraphs.
+- Two `flow()` lists on a slide that differ only by a space inside quotes
+  (`"on hold"`, `"onhold"`) no longer share their entries.
+- Text in quotes such as `kpi["Cash flow (EUR)"]` is no `flow()` call.
+- `lint` checks `flow()` behind an `{{ALIAS …}}`.
+- `lint` and `init` know the entries of `flowContinue(list)` and
+  `list.slice(…)`; `init` wrote a text instead of a list.
+- `lint --schema` follows all branches of `allOf`, `anyOf` and `oneOf`, and
+  `lint` and `usage` the keywords beside a `$ref`. Both reported fields the
+  schema allows.
+- `usage` with a schema whose branches lead to the same definition no longer
+  takes exponential time.
+- `lint` finds tags in layouts, masters, charts and SmartArt that PowerPoint
+  split into several runs.
+- `--watch` with a config file lints again once a data file that was broken or
+  missing at the start is fixed, or the first deck appears.
+- `render --out` refuses to overwrite the `--data` and `--helpers` files.
+- `init -o` and `render -o` on a symbolic link write the file it points to
+  instead of replacing the link.
+- `--opening-tag` and `--closing-tag` accept a value that starts with a dash,
+  such as `-->`.
+
 ## [0.7.0] - 2026-12-22
 
 ### Changed

@@ -105,4 +105,52 @@ test('serializeXml hands HTML to xmldom', () => {
     '<html xmlns="http://www.w3.org/1999/xhtml"><body><br/><p/></body></html>',
   );
   expectSame(xhtml, 'xhtml document');
+  const mixed = parse(
+    '<a:r xmlns:a="urn:a" xmlns:h="http://www.w3.org/1999/xhtml" xmlns="urn:d">' +
+      '<h:br/><h:p/><h:p a:b="1">x &lt; y<BR xmlns="http://www.w3.org/1999/xhtml"/></h:p>' +
+      '<i xmlns="urn:a"><j xmlns="urn:e"/><k xmlns="urn:a"/></i><l/></a:r>',
+  );
+  expectSame(mixed, 'html elements in a part');
 });
+
+test('serializeXml: a default namespace shadowed and restored', () => {
+  const doc = parse(
+    '<r xmlns="urn:a" xmlns:p="urn:a"><b xmlns="urn:b"/><c xmlns:p="urn:c"/></r>',
+  );
+  const root = doc.documentElement;
+  // created after parsing: no declaration of their own
+  for (const parent of [root, root.firstChild, root.lastChild]) {
+    for (const [uri, name] of [
+      ['urn:a', 'x'],
+      ['urn:b', 'x'],
+      ['urn:a', 'p:x'],
+      ['urn:c', 'p:x'],
+    ]) {
+      parent.appendChild(doc.createElementNS(uri, name));
+    }
+  }
+  expectSame(doc, 'shadowed');
+});
+
+test.each([
+  ['the first prefix', '<v:i q0:a="1"/>', ''],
+  ['a namespace without a prefix', '<i/>', ''],
+  ['an HTML element beside', '<v:i/>', `<p xmlns="http://www.w3.org/1999/xhtml"/>`],
+])(
+  'serializeXml takes linear time in the namespaces: %s',
+  (_, item, last) => {
+    const n = 40_000;
+    const declarations = Array.from({ length: n }, (_, i) => ` xmlns:q${i}="u"`);
+    const xml =
+      `<r xmlns="urn:r" xmlns:v="urn:v"${declarations.join('')}>` +
+      `${item.repeat(n)}${last}</r>`;
+    const doc = parse(xml);
+    const start = Date.now();
+    const result = serializeXml(doc);
+    expect(Date.now() - start).toBeLessThan(1500);
+    // not toBe: it would print megabytes
+    const same = result === xml.replace(/(<p [^>]*)\/>/, '$1></p>');
+    expect(same).toBe(true);
+  },
+  60_000,
+);

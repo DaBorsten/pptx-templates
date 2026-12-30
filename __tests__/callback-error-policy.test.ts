@@ -28,6 +28,27 @@ test('a throwing modification callback fails write() with CallbackError', async 
   await expect(run).rejects.toThrow('Cloud');
 });
 
+test('CallbackError names the shape when it was selected by creation id', async () => {
+  const { elements } = (
+    await new Automizer({ templateDir: `${__dirname}/pptx-templates` })
+      .loadRoot('EmptyTemplate.pptx')
+      .load('TextReplace.pptx', 'text')
+      .getInfo()
+  ).slidesByTemplate('text')[0];
+  const { name, creationId } = elements.find((e) => e.name === 'replaceText');
+  expect(creationId).toBeTruthy();
+  const run = new Automizer({ templateDir: `${__dirname}/pptx-templates` })
+    .loadRoot('EmptyTemplate.pptx')
+    .load('TextReplace.pptx', 'text')
+    .addSlide('text', 1, (slide) => {
+      slide.modifyElement({ name, creationId }, () => {
+        throw new Error('broken callback');
+      });
+    })
+    .getJSZip();
+  await expect(run).rejects.toMatchObject({ element: 'replaceText' });
+});
+
 test('CallbackError is an AutomizerError and preserves the cause', async () => {
   const cause = new Error('broken callback');
   const run = setupPres()

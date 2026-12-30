@@ -19,7 +19,7 @@ export default class ModifyHelper {
     (element: XmlDocument): void => {
       const item = element.getElementsByTagName(tagName)[count || 0];
       if (item.setAttribute !== undefined) {
-        item.setAttribute(attribute, String(value));
+        item.setAttribute(attribute, XmlHelper.sanitizeAttr(value));
       }
     };
 

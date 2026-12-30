@@ -18,6 +18,8 @@ type NumberedPartPrefix = ShapeTargetType | 'notesSlide';
 export class PptPaths {
   static readonly presentation = 'ppt/presentation.xml';
   static readonly presentationRels = 'ppt/_rels/presentation.xml.rels';
+  static readonly presProps = 'ppt/presProps.xml';
+  static readonly viewProps = 'ppt/viewProps.xml';
   static readonly contentTypes = '[Content_Types].xml';
   static readonly commentAuthors = 'ppt/commentAuthors.xml';
   static readonly mediaDir = 'ppt/media';
@@ -170,6 +172,11 @@ export class PptPaths {
     const dir = partPath.substring(0, slash);
     const file = partPath.substring(slash + 1);
     return `${dir}/_rels/${file}.rels`;
+  }
+
+  /** The part a relationships file belongs to; the reverse of `relsOf`. */
+  static ownerOf(relsPath: string): string {
+    return relsPath.replace(/_rels\/([^/]+)\.rels$/, '$1');
   }
 
   static embedding(filename: string): string {

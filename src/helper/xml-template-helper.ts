@@ -102,8 +102,8 @@ export class XmlTemplateHelper {
    *
    * `p:sldIdLst` is the authoritative list: it contains the visible slides, in
    * presentation order. It is used to filter and sort the incoming slide
-   * relationships; if it cannot be read (or is empty), all slide relationships
-   * are returned, sorted by slide number.
+   * relationships; if there is no such list, all slide relationships are
+   * returned, sorted by slide number.
    *
    * @param relationships All slide targets of ppt/_rels/presentation.xml.rels
    * @returns The visible slide targets, in presentation order
@@ -126,6 +126,8 @@ export class XmlTemplateHelper {
     );
     const slideIds = presentationXml?.getElementsByTagName('p:sldId');
     if (!slideIds?.length) {
+      // an empty list: every slide was removed
+      if (presentationXml?.getElementsByTagName('p:sldIdLst').length) return [];
       return byNumber();
     }
 

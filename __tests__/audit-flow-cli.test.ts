@@ -2,9 +2,13 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { runCli } from '../src/extensions/cli';
-import { templateDataUsage } from '../src/index';
+import {
+  lintTemplate,
+  templateDataSkeleton,
+  templateDataUsage,
+} from '../src/index';
 import type { JsonSchema } from '../src/index';
-import { deck, shape } from './helpers/lint-deck';
+import { deck, partXml, shape } from './helpers/lint-deck';
 
 let dir: string;
 beforeEach(() => {
@@ -208,4 +212,170 @@ test('JSON files may start with a byte order mark', async () => {
   expect(await run('lint', '--config', at('config.json'))).toEqual(clean);
   const init = await run('init', at('a.pptx'), '-o', at('data.json'));
   expect(init.stdout).toContain('up to date');
+});
+
+describe('lint and usage with schemas in several parts', () => {
+  const address = (...names: string[]): JsonSchema => ({
+    type: 'object',
+    properties: {
+      address: {
+        type: 'object',
+        properties: Object.fromEntries(names.map((n) => [n, { type: 'string' }])),
+      },
+      lines: {
+        type: 'array',
+        items: { type: 'object', properties: { [names[0]]: { type: 'string' } } },
+      },
+    },
+  });
+  const $ref = '#/$defs/base';
+  const extension = address('zip');
+  const variants: [string, JsonSchema][] = [
+    ['allOf', { allOf: [{ $ref }, extension] }],
+    ['allOf, the other way round', { allOf: [extension, { $ref }] }],
+    ['anyOf', { anyOf: [{ $ref }, extension] }],
+    ['oneOf', { oneOf: [extension, { $ref }] }],
+    ['own properties and allOf', { ...extension, allOf: [{ $ref }] }],
+    ['keywords beside $ref', { $ref, properties: extension.properties }],
+  ];
+
+  test.each(variants)('%s: only what no part allows is reported', async (_name, order) => {
+    const tags = ['{{order.address.city}}', '{{order.address.zip}}', '{{order.address.typo}}'];
+    const list = ['{{FOR l IN order.lines}}', '{{l.city}}', '{{l.zip}}', '{{l.typo}}', '{{END-FOR}}'];
+    const pptx = await deck([shape('T', [...tags, ...list].map((t) => [t]))]);
+    const schema: JsonSchema = {
+      type: 'object',
+      properties: { order },
+      $defs: { base: address('city') },
+    };
+    const { issues } = await lintTemplate(pptx, { schema });
+    expect(issues.map((i) => i.tag)).toEqual(['{{order.address.typo}}', '{{l.typo}}']);
+    const { missing } = await templateDataUsage(pptx, { schema });
+    expect(missing.map((m) => m.path)).toEqual(['order.address.typo', 'order.lines[].typo']);
+  });
+
+  test('a schema that refers to itself in its branches ends', async () => {
+    const self = { $ref: '#/$defs/node' };
+    const node: JsonSchema = {
+      ...self,
+      type: 'object',
+      properties: { next: { anyOf: [self, self] }, name: { type: 'string' } },
+      allOf: [self, self],
+      anyOf: [self, self],
+    };
+    // through a second definition, so that the $ref has a target
+    const schema: JsonSchema = {
+      type: 'object',
+      properties: { root: self },
+      $defs: { node: { ...node, $ref: '#/$defs/other' }, other: { type: 'object', properties: { code: { type: 'string' } }, allOf: [self, self] } },
+    };
+    const pptx = await deck([
+      shape('T', [[`{{root${'.next'.repeat(20)}.name}}`], [`{{root${'.next'.repeat(20)}.typo}}`]]),
+    ]);
+    const start = Date.now();
+    const { issues } = await lintTemplate(pptx, { schema });
+    const usage = await templateDataUsage(pptx, { schema });
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(issues).toHaveLength(1);
+    expect(usage.missing).toHaveLength(1);
+  });
+});
+
+test.each([
+  ['flow(flowContinue(items), 1)'],
+  ['flowContinue(items)'],
+  ['items.slice(0, 3)'],
+  ['flow(items.slice(1))'],
+])('FOR … IN %s: entries are those of the list', async (list) => {
+  const loop = (tag: string) =>
+    deck([shape('T', [[`{{FOR p IN ${list}}}`], [tag], ['{{END-FOR}}']])]);
+  const { data } = await templateDataSkeleton(await loop('{{p.cost.toFixed(1)}}'));
+  expect(data).toEqual({ items: [{ cost: 1 }] });
+  const { issues } = await lintTemplate(await loop('{{p.typo}}'), { data });
+  expect(issues.map((i) => i.rule)).toEqual(['unknown-property']);
+});
+
+test('tags split over runs are found in layouts and masters', async () => {
+  const split = [shape('L', [['{{na', 'me}}'], ['{{a'], ['b}}']])];
+  const pptx = await deck([shape('T', [['x']])], {
+    'ppt/slideLayouts/slideLayout2.xml': partXml('sldLayout', split[0]),
+    'ppt/slideMasters/slideMaster1.xml': partXml('sldMaster', split[0]),
+  });
+  const { issues } = await lintTemplate(pptx);
+  expect(issues.map((i) => [i.part, i.tag])).toEqual([
+    ['ppt/slideLayouts/slideLayout2.xml', '{{name}}'],
+    ['ppt/slideMasters/slideMaster1.xml', '{{name}}'],
+  ]);
+});
+
+describe('init', () => {
+  const template = () => deck([shape('T', [['{{name}}']])]);
+  const project = async (data: string) => {
+    fs.mkdirSync(at('project'));
+    fs.writeFileSync(at('project', 'deck.pptx'), await template());
+    fs.writeFileSync(
+      at('project', 'pptx-templates.json'),
+      JSON.stringify({ templates: [{ files: 'deck.pptx', data }] }),
+    );
+    return at('project', 'pptx-templates.json');
+  };
+
+  test('does not leave the config folder through a link', async () => {
+    const config = await project('linked/data.json');
+    fs.mkdirSync(at('outside'));
+    fs.symlinkSync(at('outside'), at('project', 'linked'), 'junction');
+    const refused = await run('init', '--config', config);
+    expect(refused).toMatchObject({ code: 2, stdout: '' });
+    expect(refused.stderr).toContain("outside the config's folder");
+    expect(fs.readdirSync(at('outside'))).toEqual([]);
+
+    // a link that stays inside works
+    fs.unlinkSync(at('project', 'linked'));
+    fs.mkdirSync(at('project', 'real'));
+    fs.symlinkSync(at('project', 'real'), at('project', 'linked'), 'junction');
+    expect((await run('init', '--config', config)).code).toBe(0);
+    expect(JSON.parse(fs.readFileSync(at('project', 'real', 'data.json'), 'utf8'))).toEqual({ name: 'name' });
+  });
+
+  test('refuses --out when the config of the folder names the files', async () => {
+    await project('data.json');
+    const cwd = process.cwd();
+    process.chdir(at('project'));
+    try {
+      const { code, stderr } = await run('init', '--out', 'new.json');
+      expect(code).toBe(2);
+      expect(stderr).toContain('--out needs a .pptx file');
+      expect(fs.readdirSync('.').sort()).toEqual(['deck.pptx', 'pptx-templates.json']);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+});
+
+test('delimiters may start with a dash, options are no values', async () => {
+  fs.writeFileSync(at('t.pptx'), await deck([shape('T', [['<!--name-->']])]));
+  const tags = ['--opening-tag', '<!--', '--closing-tag', '-->'];
+  expect(await run('init', at('t.pptx'), ...tags)).toMatchObject({ code: 0, stdout: '{\n  "name": "name"\n}\n' });
+  expect((await run('usage', at('t.pptx'), ...tags)).stdout).toContain('name');
+  // render gets past its arguments: the data file is what is missing
+  const render = await run('render', at('t.pptx'), '--data', at('none.json'), '-o', at('o.pptx'), ...tags);
+  expect(render.stderr).toContain('Cannot read data');
+  for (const args of [['--opening-tag', '--closing-tag', '-->'], ['--closing-tag'], ['--data', '--watch']]) {
+    expect((await run('lint', at('t.pptx'), ...args)).stderr).toContain(`${args[0]} needs a value`);
+  }
+});
+
+test('render refuses to overwrite its data and helpers files', async () => {
+  fs.copyFileSync(`${__dirname}/pptx-templates/EmptySlide.pptx`, at('t.pptx'));
+  fs.writeFileSync(at('d.json'), '{}');
+  fs.writeFileSync(at('h.js'), 'module.exports = {};');
+  const render = (out: string) =>
+    run('render', at('t.pptx'), '--data', at('d.json'), '--helpers', at('h.js'), '-o', out);
+  for (const [name, what] of [['d.json', '--data'], ['h.js', '--helpers'], ['t.pptx', 'template']]) {
+    const before = fs.readFileSync(at(name));
+    const { code, stderr } = await render(`${dir}/./${name}`);
+    expect(code).toBe(2);
+    expect(stderr).toContain(`--out must not be the ${what}`);
+    expect(fs.readFileSync(at(name)).equals(before)).toBe(true);
+  }
 });

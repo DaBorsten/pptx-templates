@@ -10,6 +10,7 @@ import {
   masterPart,
   rememberInOrder,
 } from '../extensions/master-ids';
+import { renumberSections } from '../extensions/slide-references';
 
 export default class ModifyPresentationHelper {
   /**
@@ -52,14 +53,17 @@ export default class ModifyPresentationHelper {
 
   /**
    * Set ids to prevent corrupted pptx.
-   * Must start with 256 and increment by one.
+   * Must start with 256 and increment by one. Sections name slides by id.
    */
   static normalizeSlideIds = (xml: XmlDocument) => {
     const slides = ModifyPresentationHelper.getSlidesCollection(xml);
     const firstId = 256;
+    const newIds = new Map<string, string>();
     XmlHelper.modifyCollection(slides, (slide: XmlElement, i) => {
+      newIds.set(slide.getAttribute('id'), String(firstId + i));
       slide.setAttribute('id', String(firstId + i));
     });
+    renumberSections(xml, newIds);
   };
 
   /**
@@ -107,6 +111,10 @@ export default class ModifyPresentationHelper {
             Number(slide.getAttribute('id')) || 0,
             ModifyPresentationHelper.MIN_SLIDE_MASTER_ID,
           );
+          // leave room for the ids of all masters and layouts (unsignedInt)
+          if (currentId > 0xffffffff - 1000000) {
+            currentId = ModifyPresentationHelper.MIN_SLIDE_MASTER_ID;
+          }
         }
 
         slide.setAttribute('id', String(currentId));
@@ -242,23 +250,39 @@ export default class ModifyPresentationHelper {
     archive: IArchive,
   ): Promise<void> {
     const extensions = ['jpg', 'jpeg', 'png', 'gif', 'svg', 'emf'];
-    const usedMedia = await ModifyPresentationHelper.getUsedMedia(archive);
+    const { used, unreferenced } =
+      await ModifyPresentationHelper.getUsedMedia(archive);
+    const isUnused = (file: string) =>
+      extensions.includes(
+        FileHelper.getFileInfo(file).extension.toLowerCase(),
+      ) && !used.has(file.toLowerCase());
 
-    await FileHelper.removeFromDirectory(archive, 'ppt/media', (file) => {
-      const info = FileHelper.getFileInfo(file.name);
-      return (
-        extensions.includes(info.extension.toLowerCase()) &&
-        !usedMedia.has(PptPaths.media(info.base).toLowerCase())
-      );
-    });
+    await FileHelper.removeFromDirectory(archive, 'ppt/media', (file) =>
+      isUnused(file.name),
+    );
+    // the relationships nothing refers to go with their picture
+    for (const [rels, media] of unreferenced) {
+      const ids = media.filter(({ file }) => isUnused(file)).map((m) => m.id);
+      if (!ids.length) continue;
+      await XmlHelper.removeIf({
+        archive,
+        file: rels,
+        tag: 'Relationship',
+        clause: (_xml, element) => ids.includes(element.getAttribute('Id')),
+      });
+    }
   }
 
   /**
    * The media files an element of any part in the package refers to, no
    * matter whether the part was copied or belongs to the root template; in
-   * lower case, as OPC ignores the case of part names.
+   * lower case, as OPC ignores the case of part names. `unreferenced`: by
+   * rels part, the relationships to media files no element refers to.
    */
-  private static async getUsedMedia(archive: IArchive): Promise<Set<string>> {
+  private static async getUsedMedia(archive: IArchive): Promise<{
+    used: Set<string>;
+    unreferenced: Map<string, { id: string; file: string }[]>;
+  }> {
     const contentTypes = await XmlHelper.getXmlFromArchive(
       archive,
       PptPaths.contentTypes,
@@ -269,6 +293,7 @@ export default class ModifyPresentationHelper {
       ).map((override) => override.getAttribute('PartName').substring(1)),
     );
     const used = new Set<string>();
+    const unreferenced = new Map<string, { id: string; file: string }[]>();
 
     for (const part of parts) {
       const rels = PptPaths.relsOf(part);
@@ -301,13 +326,15 @@ export default class ModifyPresentationHelper {
       const referencedIds = part.endsWith('.xml')
         ? await XmlRelationshipHelper.getReferencedIds(archive, part)
         : undefined;
-      media.forEach(({ id, file }) => {
-        if (!referencedIds || referencedIds.has(id)) {
-          used.add(file);
-        }
-      });
+      const isReferenced = ({ id }: { id: string }) =>
+        !referencedIds || referencedIds.has(id);
+      media.filter(isReferenced).forEach(({ file }) => used.add(file));
+      unreferenced.set(
+        rels,
+        media.filter((item) => !isReferenced(item)),
+      );
     }
 
-    return used;
+    return { used, unreferenced };
   }
 }

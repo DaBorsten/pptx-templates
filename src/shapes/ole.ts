@@ -110,17 +110,13 @@ export class OLEObject extends Shape implements IShapeAction {
     );
   }
 
-  // TODO: remove is not currently properly implemented,
-  //  suggest we delete the file from the archive as well as removing the relationship.
+  // the embedded file goes with the element, see dropPartsOf()
   async remove(
     targetTemplate: RootPresTemplate,
     targetSlideNumber: number,
   ): Promise<OLEObject> {
-    await this.prepare(targetTemplate, targetSlideNumber);
+    await this.setTarget(targetTemplate, targetSlideNumber);
     await this.removeFromSlideTree();
-    await this.removeOleObjectFile();
-    await this.removeFromContentTypes();
-    await this.removeFromSlideRels();
 
     return this;
   }
@@ -136,7 +132,7 @@ export class OLEObject extends Shape implements IShapeAction {
       oleObjects ||
       (await OLEObject.getAllOnSlide(
         this.sourceArchive,
-        this.targetSlideRelFile,
+        PptPaths.relsOf(this.sourceSlideFile),
       ));
 
     const oleObject = allOleObjects.find((obj) => obj.rId === this.sourceRid);
@@ -296,55 +292,6 @@ export class OLEObject extends Shape implements IShapeAction {
     return (
       contentTypes[fileExtension.toLowerCase()] ||
       'application/vnd.openxmlformats-officedocument.oleObject'
-    );
-  }
-
-  private async removeOleObjectFile(): Promise<void> {
-    await this.targetArchive.remove(this.embeddingFile);
-  }
-
-  private async removeFromContentTypes(): Promise<void> {
-    const contentTypesPath = '[Content_Types].xml';
-    const contentTypesXml = await XmlHelper.getXmlFromArchive(
-      this.targetArchive,
-      contentTypesPath,
-    );
-
-    const types = contentTypesXml.getElementsByTagName('Types')[0];
-    const partName = PptPaths.partName(this.embeddingFile);
-    const overrideToRemove = Array.from(
-      types.getElementsByTagName('Override'),
-    ).find((override) => override.getAttribute('PartName') === partName);
-
-    if (overrideToRemove) {
-      types.removeChild(overrideToRemove);
-      await XmlHelper.writeXmlToArchive(
-        this.targetArchive,
-        contentTypesPath,
-        contentTypesXml,
-      );
-    }
-  }
-
-  private async removeFromSlideRels(): Promise<void> {
-    const targetRelFile = `ppt/${this.targetType}s/_rels/${this.targetType}${this.targetSlideNumber}.xml.rels`;
-    const relXml = await XmlHelper.getXmlFromArchive(
-      this.targetArchive,
-      targetRelFile,
-    );
-    const relationships = relXml.getElementsByTagName('Relationship');
-
-    for (let i = 0; i < relationships.length; i++) {
-      if (relationships[i].getAttribute('Id') === this.createdRid) {
-        relationships[i].parentNode.removeChild(relationships[i]);
-        break;
-      }
-    }
-
-    await XmlHelper.writeXmlToArchive(
-      this.targetArchive,
-      targetRelFile,
-      relXml,
     );
   }
 

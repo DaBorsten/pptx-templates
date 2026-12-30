@@ -16,7 +16,7 @@ import {
 } from '../file-helper';
 import { compressFolder, extractToFolder } from '../jszip-helper';
 import { limitsOf, loadZip } from '../../extensions/limits';
-import { isXmlText, notXml } from '../../extensions/limits/xml-part';
+import { decodeXml, isXmlText, notXml } from '../../extensions/limits/xml-part';
 
 /**
  * Part of the name of an extracted template. Raise it when the checks on
@@ -98,10 +98,12 @@ export default class ArchiveFs extends Archive implements IArchive {
       await extractToFolder(file, tmpDir, this.params?.limits);
       await ArchiveFs.renameDir(tmpDir, targetDir);
     } catch (error) {
-      await fs.rm(tmpDir, { recursive: true, force: true });
       if (!exists(targetDir)) {
         throw error;
       }
+    } finally {
+      // also left when a parallel instance was first: renameDir resolves
+      await fs.rm(tmpDir, { recursive: true, force: true });
     }
   }
 
@@ -127,8 +129,9 @@ export default class ArchiveFs extends Archive implements IArchive {
 
   getTemplateDir(file: string): string {
     const info = FileHelper.getFileInfo(file);
-    // the same file name in another folder, or an edited file, is another template
-    const stat = exists(file) ? fs.statSync(file) : undefined;
+    // the same file name in another folder, or an edited file, is another
+    // template. By content: an edit can keep the size and the mtime
+    const content = exists(file) ? fs.readFileSync(file) : undefined;
     // Only reuse an extraction validated with the same effective ZIP limits.
     const { entries, xmlPartSize, xmlTotalSize, totalSize } = limitsOf(
       this.params.limits,
@@ -138,8 +141,7 @@ export default class ArchiveFs extends Archive implements IArchive {
         [
           EXTRACTION_CHECKS,
           path.resolve(file),
-          stat?.size,
-          stat?.mtimeMs,
+          content && fs.sha256(content),
           entries,
           xmlPartSize,
           xmlTotalSize,
@@ -154,7 +156,8 @@ export default class ArchiveFs extends Archive implements IArchive {
   async prepareWorkDir(templateDir: string) {
     await this.cleanupWorkDir();
 
-    const fromTemplate = this.getTemplateDir(templateDir);
+    // hashes the whole file: once is enough
+    const fromTemplate = this.templateDir ?? this.getTemplateDir(templateDir);
     await copyDir(fromTemplate, this.workDir);
   }
 
@@ -310,12 +313,12 @@ export default class ArchiveFs extends Archive implements IArchive {
     const isBuffered = this.fromBuffer(file);
 
     if (!isBuffered) {
-      const buffer = await this.read(file);
+      const buffer = (await this.read(file)) as Buffer;
       if (!buffer) {
         throw new ArchiveError('No buffer for file: ' + file, { file });
       }
 
-      const xmlString = buffer.toString();
+      const xmlString = decodeXml(buffer);
       if (!isXmlText(file, xmlString)) throw notXml(file);
       const XmlDocument = this.parseXml(xmlString);
       this.toBuffer(file, XmlDocument);

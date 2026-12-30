@@ -54,7 +54,7 @@ Thank you for being a loyal customer.
 Render it:
 
 ```ts
-import Automizer, { modify } from 'pptx-templates';
+import { Automizer, modify } from 'pptx-templates';
 
 const pres = new Automizer({
   templateDir: 'templates',

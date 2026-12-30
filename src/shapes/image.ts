@@ -308,7 +308,7 @@ export class Image extends Shape implements IImage, IShapeAction {
     targetTemplate: RootPresTemplate,
     targetSlideNumber: number,
   ): Promise<Image> {
-    await this.prepare(targetTemplate, targetSlideNumber);
+    await this.setTarget(targetTemplate, targetSlideNumber);
     await this.removeFromSlideTree();
 
     return this;

@@ -3,7 +3,6 @@ import { GeneralHelper } from '../helper/general-helper';
 import { PptPaths } from '../helper/ppt-paths';
 import { log } from '../helper/logger';
 import { CallbackError } from '../errors';
-import { HyperlinkProcessor } from '../helper/hyperlink-processor';
 import {
   ChartModificationCallback,
   ImportedElement,
@@ -19,6 +18,9 @@ import {
   ContentTypeMap,
 } from '../enums/content-type-map';
 import { ElementSubtype } from '../enums/element-type';
+import { dropPartsOf } from '../extensions/drop-parts';
+import { useFreeShapeIds } from '../extensions/shape-ids';
+import { firstElementByTagName, shapeProperties } from '../helper/xml-find';
 import IArchive from '../interfaces/iarchive';
 
 export class Shape {
@@ -109,37 +111,15 @@ export class Shape {
       this.targetSlideFile,
     );
 
-    targetSlideXml
-      .getElementsByTagName('p:spTree')[0]
-      .appendChild(this.targetElement);
-
-    // A hyperlink shape cloned from a source slide still carries its source
-    // r:id, which may collide with an unrelated relationship already declared
-    // on the target slide. Rewrite it to the reserved createdRid — guaranteed
-    // unused — before Hyperlink.append() creates the matching relationship.
-    if (this.relRootTag === 'a:hlinkClick') {
-      await this.processHyperlinks();
-    }
+    useFreeShapeIds(targetSlideXml, this.targetElement);
+    firstElementByTagName(targetSlideXml, 'p:spTree').appendChild(
+      this.targetElement,
+    );
 
     XmlHelper.writeXmlToArchive(
       this.targetArchive,
       this.targetSlideFile,
       targetSlideXml,
-    );
-  }
-
-  /**
-   * Rewrites the single a:hlinkClick r:id of this element to createdRid.
-   * Only used on append: on modify, Hyperlink.modify() manages the existing
-   * relationship in place via editTargetHyperlinkRel(), and overwriting its
-   * r:id here would leave it without a matching relationship entry.
-   */
-  async processHyperlinks(): Promise<void> {
-    if (!this.targetElement || !this.createdRid) return;
-
-    await HyperlinkProcessor.processSingleHyperlink(
-      this.targetElement,
-      this.createdRid,
     );
   }
 
@@ -163,11 +143,13 @@ export class Shape {
     const findMethod = this.hasCreationId ? 'findByCreationId' : 'findByName';
     const selector = this.hasCreationId ? this.name : this.shape.selector.name;
 
-    const sourceElementOnTargetSlide = await XmlHelper[findMethod](
-      targetSlideXml,
-      selector,
-      this.shape.selector.nameIdx,
-    );
+    const sourceElementOnTargetSlide =
+      this.findCopyOfSource(targetSlideXml) ??
+      XmlHelper[findMethod](
+        targetSlideXml,
+        selector,
+        this.shape.selector.nameIdx,
+      );
 
     if (!sourceElementOnTargetSlide?.parentNode) {
       log.error(`Can't modify slide tree for ${this.name}`);
@@ -186,6 +168,31 @@ export class Shape {
     );
 
     XmlHelper.writeXmlToArchive(archive, slideFile, targetSlideXml);
+
+    await dropPartsOf(
+      archive,
+      slideFile,
+      sourceElementOnTargetSlide,
+      this.sourceArchive === archive,
+    );
+  }
+
+  /**
+   * The copy of the source element on the target slide, by shape id and
+   * name. The n-th shape of a name is another one once a shape of that name
+   * was removed. Undefined if there is more than one, or none.
+   */
+  private findCopyOfSource(slideXml: XmlDocument): XmlElement | undefined {
+    const own = firstElementByTagName(this.sourceElement, 'p:cNvPr');
+    if (!own) return;
+    const copies = shapeProperties(slideXml).filter(
+      (el) =>
+        el.getAttribute('id') === own.getAttribute('id') &&
+        el.getAttribute('name') === own.getAttribute('name'),
+    );
+    return copies.length === 1
+      ? (copies[0].parentNode.parentNode as XmlElement)
+      : undefined;
   }
 
   async updateElementsRelId(
@@ -256,16 +263,16 @@ export class Shape {
     }
   }
 
-  applyChartCallbacks(
+  async applyChartCallbacks(
     callbacks: ChartModificationCallback[],
     element: XmlElement,
     chart: XmlDocument,
     workbook: Workbook,
-  ): void {
-    callbacks.forEach((callback) => {
+  ): Promise<void> {
+    for (const callback of callbacks) {
       if (typeof callback === 'function') {
         try {
-          callback(element, chart, workbook);
+          await callback(element, chart, workbook);
         } catch (e) {
           this.handleCallbackError(
             workbook
@@ -277,7 +284,7 @@ export class Shape {
           );
         }
       }
-    });
+    }
   }
 
   /**
@@ -285,14 +292,16 @@ export class Shape {
    * With `AutomizerParams.continueOnError`, it is logged and skipped.
    */
   private handleCallbackError(e: unknown): void {
+    // `this.name` can be a creation id
+    const name = this.shape.selector?.name ?? this.name;
     if (this.shape.continueOnError === true) {
       log.warn(
-        `Modification callback failed on element "${this.name}" (${this.targetSlideFile}):`,
+        `Modification callback failed on element "${name}" (${this.targetSlideFile}):`,
         e,
       );
       return;
     }
-    throw new CallbackError(this.name, this.targetSlideFile, e);
+    throw new CallbackError(name, this.targetSlideFile, e);
   }
 
   appendImageExtensionToContentType(

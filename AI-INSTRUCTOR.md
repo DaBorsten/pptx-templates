@@ -95,7 +95,7 @@ by a regression test.
 This is a basic example on how to use `pptx-templates` in your code. Before you dive in, make sure you know about [deferred execution](https://daborsten.github.io/pptx-templates/concepts.md) — nothing is applied until `write()` is called. Most of the examples in these docs make use of [these template files](https://github.com/DaBorsten/pptx-templates/blob/main/__tests__/pptx-templates).
 
 ```ts
-import Automizer from 'pptx-templates';
+import { Automizer } from 'pptx-templates';
 
 // First, let's set some preferences!
 const automizer = new Automizer({
@@ -424,7 +424,7 @@ pres.addSlide('myTemplate.pptx', 1, async (slide) => {
 When processing an added slide, you might want to apply a modifier to any existing text element. Call `slide.getAllTextElementIds()` for this:
 
 ```ts
-import Automizer, { modify } from 'pptx-templates';
+import { Automizer, modify } from 'pptx-templates';
 
 pres.addSlide('myTemplate.pptx', 1, async (slide) => {
   const elements = await slide.getAllTextElementIds();
@@ -962,7 +962,10 @@ Reflection is refused as well: `Object.getPrototypeOf`,
 `Object.setPrototypeOf`, `Object.getOwnPropertyDescriptor(s)`,
 `Object.defineProperty`/`defineProperties` and every `Reflect` method, even
 if you pass `Object` or `Reflect` in. Other `Object` helpers (`keys`,
-`values`, `entries`, `fromEntries`) work.
+`values`, `entries`, `fromEntries`) work. `Object.assign`, `freeze`, `seal`
+and `preventExtensions` take only an object or list written in the template,
+so they cannot change your data or `Object` itself:
+`Object.assign({}, user, { age: 36 })`.
 
 Each evaluation of one expression has a budget: at most 1,000,000 steps
 (arrow function bodies included) and at most 20,000,000 characters or list
@@ -1266,12 +1269,15 @@ of entries per box is required with `{ measure: false }`.
 
 ### How it measures
 
-Before the boxes are filled, every entry is rendered once into a copy of each
-box. Its paragraphs are broken into lines with the advance widths from the
+While the boxes are filled, each entry is rendered into a copy of the box it
+is tried in. Its paragraphs are broken into lines with the advance widths from the
 font file, the way PowerPoint sets text: at spaces and after hyphens, a word
 longer than the line by characters, and a line height of 1.2 × the font size
 (× the line spacing). Text around the loop, such as a heading above it,
-counts as well. The copies are thrown away; `EXEC` assignments of these trial
+counts as well, on each slide the way it is shown there: a line inside
+`{{IF flowPage == 1}}` takes room on the first slide only. So does a line that
+depends on the place of an entry in its box, such as a separator inside
+`{{IF $idx > 0}}`. The copies are thrown away; `EXEC` assignments of these trial
 renders are undone, so a counter in the loop counts every entry once.
 An entry that renders nothing, because an `{{IF}}` in the loop leaves it out,
 takes no room. A box in a group that was resized is measured at the size it
@@ -1458,6 +1464,13 @@ as not shown. The second slide repeats as usual while projects are left.
 - Not supported: vertical text, text that does not wrap, columns inside one
   text box (set on the box or inherited from the layout), and `flow()` in
   tables.
+- Text around the loop that takes lines of its own on some slides only must
+  use `flowPage` itself, in the same text box. Not measured per slide: a
+  variable that an `EXEC` elsewhere on the slide sets from `flowPage`, and
+  lines that depend on `flowPages` or `flowRest()`. The list must not depend on
+  `flowPage` (`flow(flowPage == 1 ? a : b)`).
+- A counter that is not set back in each box (`{{EXEC n = 0}}` before the
+  loop) is measured as if it started anew in every box.
 - The [linter](https://daborsten.github.io/pptx-templates/template-lint.md) reports `flow()` in a table or within a
   paragraph, several lists in one box and an invalid number of entries.
 - Use `slide.modify(modify.renderTemplate(…))`. With `modifyElement()`, the
@@ -1683,7 +1696,9 @@ over its metric twin (Carlito).
 
 `name` is used in messages and to tell fonts apart: two fonts with the same
 name but other bytes are two fonts. Keep the same `data` object between
-renders, the parsed fonts are cached per object.
+renders, the parsed fonts are cached per object. Do not write another font
+into the same buffer: it would be measured as the first one. Pass a new object
+instead.
 
 ### Untrusted input
 
@@ -2059,7 +2074,8 @@ checked further.
 `additionalProperties` are understood. An object with `properties` counts as
 closed unless it sets `additionalProperties`: a name that is not listed is
 reported, which is what catches typos. An object without `properties`
-accepts any name.
+accepts any name. A name may come from any branch of `anyOf`, `oneOf` and
+`allOf`, and from keywords beside a `$ref` (JSON Schema 2019-09 and later).
 
 ```ts
 import { lintTemplate } from 'pptx-templates';
@@ -2221,7 +2237,8 @@ completed  data/example.json  1 field(s) added from 2 file(s)
 A data file that is not valid JSON is never touched. With a
 [config file](#config-file), `init` writes each `data` file it names from
 the decks mapped to it (entries without `data` are skipped), and creates
-missing folders. The `{name}` placeholders work as for `lint`: with
+missing folders, but only inside the folder of the config file, also where a
+link leads. The `{name}` placeholders work as for `lint`: with
 `data/cover_{lang}.json`, all `cover_de.pptx` decks of all customers fill
 `data/cover_de.json`.
 
@@ -2264,15 +2281,19 @@ slide.modifyElement('TableDefault', [
 ```
 
 A `background` in a cell's `styles` replaces the fill of the cell, whatever kind
-it is in the template; borders keep their color.
+it is in the template; borders keep their color. A new border without a `color`
+is drawn in the theme's text color.
 
 Data that is **narrower** than the template table trims the table to the data:
-surplus grid columns and their cells are removed, and a row that is shorter than
-the grid is padded with an empty clone of its last cell. Data that is **wider**
+surplus grid columns and their cells are removed. Data that is **wider**
 than the template adds cells by cloning the row's last cell *after* it was
 filled, so a per-cell style applied to that neighbour (colour, bold) carries over
 into the added column. Size template tables to the largest column count you fill,
 or grow them with `expand` (below) before filling.
+
+A data row may have **fewer values** than the others. The template's cells
+without a value keep their text; pass `''` or `null` to clear them. Only where
+the template's row has no cell, an empty clone of its last cell is added.
 
 ### Table helpers
 
@@ -2775,7 +2796,7 @@ Please notice: If your root template and your imported slides have an equal stru
 If you have trouble with messed up slideMasters, and if you don't worry about the impact on performance, you can try and set `autoImportSlideMasters: true` to always import all required files:
 
 ```ts
-import Automizer from 'pptx-templates';
+import { Automizer } from 'pptx-templates';
 
 const automizer = new Automizer({
   // ...
@@ -2903,6 +2924,13 @@ slide.modifyElement('TextShape', (element: XmlElement, relation?: XmlElement) =>
 
 The `addHyperlink` function will automatically detect whether the target is an external URL or an internal slide number and set up the appropriate relationship type and attributes.
 
+#### Slide links of a template
+
+Slides are numbered anew in the output. `addSlide()` and `addElement()` point a
+slide link of the template at the first copy of its slide, wherever that is. If
+that slide was not added, the link keeps its number, like `addHyperlink(2)`, and
+is removed if the output has no slide of that number.
+
 ### Allowed link schemes
 
 New external links may use `http`, `https`, `mailto` and `tel`. Any other
@@ -2974,7 +3002,8 @@ If you would like to modify elements in a single .pptx file, it is important to 
 In case you need to apply modifications to the root template, you need to load it as a normal template:
 
 ```ts
-import Automizer, {
+import {
+  Automizer,
   CmToDxa,
   ISlide,
   ModifyColorHelper,
@@ -3067,7 +3096,7 @@ There are three ways to arrange slides in an output presentation.
 2. You can alternatively remove all existing slides by setting the `removeExistingSlides` flag to true. The first slide added with `addSlide` will be first slide in the output presentation. If you want to insert slides from root template, you need to load it a second time.
 
 ```ts
-import Automizer from 'pptx-templates';
+import { Automizer } from 'pptx-templates';
 
 const automizer = new Automizer({
   templateDir: `my/pptx/templates`,
@@ -3358,7 +3387,7 @@ in the repository.
 > it shows the general technique on a realistic property.
 
 ```ts
-import Automizer, { XmlElement } from 'pptx-templates';
+import { Automizer, XmlElement } from 'pptx-templates';
 
 // p:spPr children that must stay AFTER a:ln
 const AFTER_LN = ['a:effectLst', 'a:effectDag', 'a:scene3d', 'a:sp3d', 'a:extLst'];
@@ -3461,7 +3490,7 @@ By default, a throwing modification callback or an unresolvable element selector
 When creating large presentations, you might want to have some information about the current status. Use a custom status tracker:
 
 ```ts
-import Automizer, { StatusTracker } from 'pptx-templates';
+import { Automizer, StatusTracker } from 'pptx-templates';
 
 // If you want to track the steps of creation process,
 // you can use a custom callback:
@@ -3600,7 +3629,7 @@ See [Testing and Validation Tools](https://daborsten.github.io/pptx-templates/te
 ## Minimal complete example
 
 ```ts
-import Automizer, { modify } from 'pptx-templates';
+import { Automizer, modify } from 'pptx-templates';
 
 const automizer = new Automizer({
   templateDir: `${__dirname}/templates`,

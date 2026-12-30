@@ -2,6 +2,16 @@ import { XmlElement } from '../types/xml-types';
 import { XmlHelper } from './xml-helper';
 import { XmlSlideHelper } from './xml-slide-helper';
 import { Color, ModifyColorHelper } from '../index';
+import { A_SPPR_CHILD_ORDER } from './xml-elements';
+
+const FILLS = [
+  'a:noFill',
+  'a:solidFill',
+  'a:gradFill',
+  'a:blipFill',
+  'a:pattFill',
+  'a:grpFill',
+];
 
 /**
  * Helper class for cleaning and clearing PowerPoint effects in XML structure
@@ -23,30 +33,17 @@ export default class ModifyCleanupHelper {
       return; // No shape properties found, nothing to remove
     }
 
-    // Remove all types of fill elements
-    // 1. solidFill - used for solid color backgrounds
-    const solidFill = XmlHelper.getFirstDirectChild(spPr, ['a:solidFill']);
-    if (solidFill) {
-      XmlHelper.remove(solidFill);
+    // Remove all types of fill elements, then say so: without a fill of its
+    // own, the shape takes that of its style (p:style) or layout
+    let fill: XmlElement | undefined;
+    while ((fill = XmlHelper.getFirstDirectChild(spPr, FILLS))) {
+      XmlHelper.remove(fill);
     }
-
-    // 2. gradFill - used for gradient backgrounds
-    const gradFill = XmlHelper.getFirstDirectChild(spPr, ['a:gradFill']);
-    if (gradFill) {
-      XmlHelper.remove(gradFill);
-    }
-
-    // 3. pattFill - used for pattern backgrounds
-    const pattFill = XmlHelper.getFirstDirectChild(spPr, ['a:pattFill']);
-    if (pattFill) {
-      XmlHelper.remove(pattFill);
-    }
-
-    // 4. grpFill - used when inheriting fill from parent group
-    const grpFill = XmlHelper.getFirstDirectChild(spPr, ['a:grpFill']);
-    if (grpFill) {
-      XmlHelper.remove(grpFill);
-    }
+    XmlHelper.insertInSchemaOrder(
+      spPr,
+      spPr.ownerDocument.createElement('a:noFill'),
+      A_SPPR_CHILD_ORDER,
+    );
   };
 
   /**
@@ -96,16 +93,17 @@ export default class ModifyCleanupHelper {
     XmlHelper.remove(styleElement);
 
     // If we found color information, apply it to the shape as a standard fill
-    if (colorInfo) {
-      ModifyColorHelper.solidFill(colorInfo)(
-        element.getElementsByTagName('p:spPr').item(0),
-      );
+    // unless it has a fill of its own, or none (a:noFill)
+    const spPr = element.getElementsByTagName('p:spPr').item(0);
+    if (colorInfo && !XmlHelper.getFirstDirectChild(spPr, FILLS)) {
+      ModifyColorHelper.solidFill(colorInfo)(spPr);
     }
   };
 
   /**
    * Removes border/outline from a shape
-   * This function removes the a:ln (line) element which defines the border properties
+   * This function replaces the a:ln (line) element which defines the border
+   * properties by one without a line: the theme can bring its own
    *
    * @param element - The XML element representing the shape
    */
@@ -120,10 +118,10 @@ export default class ModifyCleanupHelper {
     }
 
     // Remove the a:ln element which defines the border/outline
-    const ln = spPr.getElementsByTagName('a:ln')[0];
-    if (ln) {
-      XmlHelper.remove(ln);
-    }
+    XmlHelper.remove(XmlHelper.getFirstDirectChild(spPr, ['a:ln']));
+    const ln = spPr.ownerDocument.createElement('a:ln');
+    ln.appendChild(spPr.ownerDocument.createElement('a:noFill'));
+    XmlHelper.insertInSchemaOrder(spPr, ln, A_SPPR_CHILD_ORDER);
 
     // Also check for table cell borders (lnL, lnR, lnT, lnB) if they exist
     // These are used for table cell borders in PowerPoint
@@ -240,7 +238,7 @@ export default class ModifyCleanupHelper {
     XmlHelper.modifyCollection(textRuns, (textRun: XmlElement) => {
       const isUnderlined = textRun.getAttribute('u');
       // Convert underlined text to bold text
-      if (textRun && isUnderlined) {
+      if (isUnderlined && isUnderlined !== 'none') {
         textRun.removeAttribute('u');
         textRun.setAttribute('b', '1');
       }
@@ -252,7 +250,7 @@ export default class ModifyCleanupHelper {
     XmlHelper.modifyCollection(textRuns, (textRun: XmlElement) => {
       const isItalics = textRun.getAttribute('i');
       // Convert italics text to bold text
-      if (textRun && isItalics) {
+      if (['1', 'true'].includes(isItalics)) {
         textRun.removeAttribute('i');
         textRun.setAttribute('b', '1');
       }

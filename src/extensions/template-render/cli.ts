@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { CliIO, printable, style } from '../template-lint/cli';
+import { CliIO, optionValue, printable, style } from '../template-lint/cli';
 import { writeFile } from '../template-lint/init-cli';
 import { readJsonFile } from '../template-lint/json-file';
 import { renderDeck, RenderDeckOptions } from './index';
@@ -49,14 +49,7 @@ const parseRenderArgs = (args: string[]): RenderArgs => {
       endOfOptions = true;
       continue;
     }
-    const value = () => {
-      const next = args[++i];
-      // `--data --watch` must not take --watch as the file name
-      if (next === undefined || (next.startsWith('-') && next !== '-')) {
-        throw new Error(`${arg} needs a value`);
-      }
-      return next;
-    };
+    const value = () => optionValue(arg, args[++i]);
     // after `--` everything is a file name
     switch (endOfOptions ? undefined : arg) {
       case '-h':
@@ -184,9 +177,16 @@ export const runRenderCommand = async (
     io.stderr(`Missing ${missing.join(', ')}.\n\n${RENDER_USAGE}\n`);
     return 2;
   }
-  if (sameFile(parsed.out, parsed.file)) {
-    io.stderr('--out must not be the template; it would be overwritten.\n');
-    return 2;
+  const inputs: [string, string | undefined][] = [
+    ['template', parsed.file],
+    ['--data file', parsed.dataFile],
+    ['--helpers file', parsed.helpers],
+  ];
+  for (const [what, file] of inputs) {
+    if (file && sameFile(parsed.out, file)) {
+      io.stderr(`--out must not be the ${what}; it would be overwritten.\n`);
+      return 2;
+    }
   }
   const color = parsed.color ?? io.color ?? false;
   const paint = (fn: (t: string) => string, text: string) =>

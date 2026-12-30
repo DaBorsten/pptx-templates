@@ -1,13 +1,7 @@
 import type JSZip from 'jszip';
 import type IArchive from '../../interfaces/iarchive';
 import { knownBytes, shareReads } from '../../helper/archive/jszip-fast-read';
-import { crc32Table } from '../template-render/zip-pack';
-
-/**
- * Loaded parts whose bytes, as read, match the CRC of their zip header:
- * a copy takes that CRC over. JSZip checks it only with `checkCRC32`.
- */
-const crcChecked = new WeakSet<object>();
+import { crc32Table, crcChecked } from '../template-render/zip-pack';
 
 /**
  * Copies a deflated part between two zip archives (renderDeck's template
@@ -45,10 +39,11 @@ export const copyLoadedPart = (
   ) {
     return false;
   }
-  if (!crcChecked.has(from)) {
+  // a copy takes the CRC over; JSZip checks it only with `checkCRC32`
+  if (!crcChecked.has(data)) {
     const bytes = knownBytes(from);
     if (!bytes || crc32Table(bytes) !== data.crc32 >>> 0) return false;
-    crcChecked.add(from);
+    crcChecked.add(data);
   }
   // what ArchiveJszip.write() does with bytes, with JSZip's compressed object
   zip.file(targetFile, data as unknown as Uint8Array);

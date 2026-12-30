@@ -8,13 +8,15 @@ import { XMLSerializer } from '@xmldom/xmldom';
  * namespaces for every element (`namespaces.slice()`), which made
  * serializing a large share of writing a slide. This is the same algorithm
  * (default options: no node filter, not `requireWellFormed`) on one
- * namespace stack that each element pushes to and truncates again.
+ * namespace stack that each element pushes to and truncates again, looked
+ * up by name if it is long: with thousands of declarations on one element, walking the
+ * list for each child took quadratic time (279 KB of template: 46 s).
  *
  * Elements, text, documents and fragments are written here; comments,
  * CDATA sections, processing instructions, doctypes and entity references
  * are handed to xmldom one by one (they do not depend on namespaces).
- * HTML documents and elements in the HTML namespace, and an attribute as
- * the node to serialize, go to xmldom as a whole.
+ * HTML documents, and an attribute as the node to serialize, go to xmldom
+ * as a whole.
  */
 
 const ELEMENT_NODE = 1;
@@ -49,8 +51,88 @@ type SNode = {
 
 type Namespace = { prefix: string | null; namespace: string };
 
-/** Thrown inside: the node goes to xmldom as a whole. */
-const FALLBACK = Symbol('xmldom');
+const pushTo = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
+  const values = map.get(key);
+  if (values) values.push(value);
+  else map.set(key, [value]);
+};
+
+/** Up to so many declarations, walking the list beats maps. */
+const MAX_WALKED = 16;
+
+/** Namespaces by name, for a part with many declarations. */
+class NamespaceIndex {
+  readonly byPrefix = new Map<string | null, string[]>();
+  readonly byUri = new Map<string, (string | null)[]>();
+  /** How many default declarations of a URI are visible, also shadowed. */
+  readonly defaults = new Map<string, number>();
+
+  push({ prefix, namespace }: Namespace): void {
+    pushTo(this.byPrefix, prefix, namespace);
+    pushTo(this.byUri, namespace, prefix);
+    if (prefix === '') {
+      this.defaults.set(namespace, (this.defaults.get(namespace) ?? 0) + 1);
+    }
+  }
+
+  pop({ prefix, namespace }: Namespace): void {
+    this.byPrefix.get(prefix).pop();
+    this.byUri.get(namespace).pop();
+    if (prefix === '') {
+      this.defaults.set(namespace, this.defaults.get(namespace) - 1);
+    }
+  }
+}
+
+/** The visible namespaces, innermost last. */
+class Namespaces {
+  readonly list: Namespace[] = [];
+  private index?: NamespaceIndex;
+
+  push(prefix: string | null, namespace: string): void {
+    const declared = { prefix, namespace };
+    this.list.push(declared);
+    if (this.index) this.index.push(declared);
+    else if (this.list.length > MAX_WALKED) {
+      this.index = new NamespaceIndex();
+      this.list.forEach((ns) => this.index.push(ns));
+    }
+  }
+
+  truncate(length: number): void {
+    while (this.list.length > length) {
+      const declared = this.list.pop();
+      this.index?.pop(declared);
+    }
+  }
+
+  uriOf(prefix: string): string | undefined {
+    if (this.index) return this.index.byPrefix.get(prefix)?.at(-1);
+    const { list } = this;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].prefix === prefix) return list[i].namespace;
+    }
+    return undefined;
+  }
+
+  prefixOf(uri: string): string | null | undefined {
+    if (this.index) return this.index.byUri.get(uri)?.at(-1);
+    const { list } = this;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].namespace === uri) return list[i].prefix;
+    }
+    return undefined;
+  }
+
+  hasDefault(uri: string): boolean {
+    if (this.index) return this.index.defaults.get(uri) > 0;
+    return this.list.some((ns) => ns.prefix === '' && ns.namespace === uri);
+  }
+}
+
+// elements in the HTML namespace that may be closed right away (xmldom)
+const HTML_VOID =
+  /^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
 
 const encode = (c: string): string =>
   (c == '<' && '&lt;') ||
@@ -73,16 +155,12 @@ const attribute = (name: string, value: string): string =>
   '"';
 
 /** xmldom's needNamespaceDefine, for XML documents. */
-const needsDefine = (node: SNode, namespaces: Namespace[]): boolean => {
+const needsDefine = (node: SNode, namespaces: Namespaces): boolean => {
   const prefix = node.prefix || '';
   const uri = node.namespaceURI;
   if (!uri) return false;
   if ((prefix === 'xml' && uri === NS_XML) || uri === NS_XMLNS) return false;
-  for (let i = namespaces.length - 1; i >= 0; i--) {
-    const ns = namespaces[i];
-    if (ns.prefix === prefix) return ns.namespace !== uri;
-  }
-  return true;
+  return namespaces.uriOf(prefix) !== uri;
 };
 
 let fallbackSerializer: XMLSerializer | undefined;
@@ -93,7 +171,7 @@ const xmldom = (node: SNode): string => {
 
 // Built with +=: measured faster than pushing to an array and joining,
 // also counting the copy V8 makes when the result is first read flat
-const write = (node: SNode, namespaces: Namespace[]): string => {
+const write = (node: SNode, namespaces: Namespaces): string => {
   switch (node.nodeType) {
     case ELEMENT_NODE:
       return element(node, namespaces);
@@ -117,8 +195,7 @@ const write = (node: SNode, namespaces: Namespace[]): string => {
   }
 };
 
-const element = (n: SNode, namespaces: Namespace[]): string => {
-  if (n.namespaceURI === NS_HTML) throw FALLBACK;
+const element = (n: SNode, namespaces: Namespaces): string => {
   const attrs = n.attributes;
   const len = attrs.length;
   const nodeName = n.tagName;
@@ -132,36 +209,25 @@ const element = (n: SNode, namespaces: Namespace[]): string => {
         break;
       }
     }
-    if (!defaultNS) {
-      for (let i = namespaces.length - 1; i >= 0; i--) {
-        const ns = namespaces[i];
-        if (ns.prefix === '' && ns.namespace === n.namespaceURI) {
-          defaultNS = ns.namespace;
-          break;
-        }
-      }
+    if (!defaultNS && namespaces.hasDefault(n.namespaceURI)) {
+      defaultNS = n.namespaceURI;
     }
     if (defaultNS !== n.namespaceURI) {
-      for (let i = namespaces.length - 1; i >= 0; i--) {
-        const ns = namespaces[i];
-        if (ns.namespace === n.namespaceURI) {
-          if (ns.prefix) prefixedNodeName = ns.prefix + ':' + nodeName;
-          break;
-        }
-      }
+      const visible = namespaces.prefixOf(n.namespaceURI);
+      if (visible) prefixedNodeName = visible + ':' + nodeName;
     }
   }
 
   let out = '<' + prefixedNodeName;
   // xmldom copies the list per element; pushing onto the same list and
   // truncating it afterwards gives every lookup the same entries
-  const base = namespaces.length;
+  const base = namespaces.list.length;
   for (let i = 0; i < len; i++) {
     const attr = attrs.item(i);
     if (attr.prefix == 'xmlns') {
-      namespaces.push({ prefix: attr.localName, namespace: attr.value });
+      namespaces.push(attr.localName, attr.value);
     } else if (attr.nodeName == 'xmlns') {
-      namespaces.push({ prefix: '', namespace: attr.value });
+      namespaces.push('', attr.value);
     }
   }
   for (let i = 0; i < len; i++) {
@@ -170,7 +236,7 @@ const element = (n: SNode, namespaces: Namespace[]): string => {
       const attrPrefix = attr.prefix || '';
       const uri = attr.namespaceURI;
       out += attribute(attrPrefix ? 'xmlns:' + attrPrefix : 'xmlns', uri);
-      namespaces.push({ prefix: attrPrefix, namespace: uri });
+      namespaces.push(attrPrefix, uri);
     }
     out += attribute(attr.name, attr.value);
   }
@@ -178,18 +244,21 @@ const element = (n: SNode, namespaces: Namespace[]): string => {
     const nodePrefix = n.prefix || '';
     const uri = n.namespaceURI;
     out += attribute(nodePrefix ? 'xmlns:' + nodePrefix : 'xmlns', uri);
-    namespaces.push({ prefix: nodePrefix, namespace: uri });
+    namespaces.push(nodePrefix, uri);
   }
 
-  if (!n.firstChild) {
-    namespaces.length = base;
+  if (
+    !n.firstChild &&
+    (n.namespaceURI !== NS_HTML || HTML_VOID.test(nodeName))
+  ) {
+    if (namespaces.list.length > base) namespaces.truncate(base);
     return out + '/>';
   }
   out += '>';
   for (let c = n.firstChild; c; c = c.nextSibling) {
     out += write(c, namespaces);
   }
-  namespaces.length = base;
+  if (namespaces.list.length > base) namespaces.truncate(base);
   return out + '</' + prefixedNodeName + '>';
 };
 
@@ -203,16 +272,16 @@ export const serializeXml = (node: unknown): string => {
   // nodeSerializeToString: the namespace of the root element without a
   // prefix of its own counts as declared
   const refNode = (n.nodeType === DOCUMENT_NODE && n.documentElement) || n;
-  const namespaces: Namespace[] = [];
+  const namespaces = new Namespaces();
   const uri = refNode.namespaceURI;
   if (uri && refNode.prefix == null && refNode.lookupPrefix(uri) == null) {
-    namespaces.push({ namespace: uri, prefix: null });
+    namespaces.push(null, uri);
   }
   try {
     return write(n, namespaces);
   } catch (error) {
-    // FALLBACK, or a tree deeper than the call stack
-    if (error === FALLBACK || error instanceof RangeError) return xmldom(n);
+    // a tree deeper than the call stack
+    if (error instanceof RangeError) return xmldom(n);
     throw error;
   }
 };

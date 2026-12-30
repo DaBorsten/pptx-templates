@@ -94,8 +94,8 @@ test('create presentation, replace multi text from HTML string.', async () => {
 
   // Accumulated inline styling: <strong><em> is one run with both properties
   const lastBullet = paragraphs[8];
-  expect(lastBullet).toMatch(/<a:rPr[^>]*u="sng"[^>]*\/><a:t>bullet<\/a:t>/);
-  expect(lastBullet).toMatch(/<a:rPr[^>]*b="1"[^>]*i="1"[^>]*\/><a:t>formatting<\/a:t>/);
+  expect(lastBullet).toMatch(/<a:rPr[^>]*u="sng"[^>]*><a:solidFill><a:schemeClr val="accent6"\/><\/a:solidFill><\/a:rPr><a:t>bullet<\/a:t>/);
+  expect(lastBullet).toMatch(/<a:rPr[^>]*b="1"[^>]*i="1"[^>]*><a:solidFill><a:schemeClr val="accent6"\/><\/a:solidFill><\/a:rPr><a:t>formatting<\/a:t>/);
 
   // The trailing paragraph is not a bullet again
   expect(paragraphs[9]).toContain('<a:buNone/>');
@@ -186,8 +186,8 @@ test('htmlToMultiText maps <br>, colors, sub/sup and highlights', async () => {
     expect(match[1]).toMatch(/^[0-9A-Fa-f]{6}$/);
   });
 
-  expect(txBody).toMatch(/baseline="-25000"[^>]*\/><a:t>2<\/a:t>/);
-  expect(txBody).toMatch(/baseline="30000"[^>]*\/><a:t>2<\/a:t>/);
+  expect(txBody).toMatch(/baseline="-25000"[^>]*><a:solidFill><a:schemeClr val="accent6"\/><\/a:solidFill><\/a:rPr><a:t>2<\/a:t>/);
+  expect(txBody).toMatch(/baseline="30000"[^>]*><a:solidFill><a:schemeClr val="accent6"\/><\/a:solidFill><\/a:rPr><a:t>2<\/a:t>/);
 
   expect(txBody).toContain('<a:highlight><a:srgbClr val="FFFF00"/></a:highlight>');
 });

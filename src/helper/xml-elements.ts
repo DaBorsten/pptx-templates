@@ -136,6 +136,18 @@ export const C_DLBLS_CHILD_ORDER = [
   'c:extLst',
 ];
 
+/** Children of <p:sp> (CT_Shape), in OOXML schema order. */
+export const P_SP_CHILD_ORDER = [
+  'p:nvSpPr',
+  'p:spPr',
+  'p:style',
+  'p:txBody',
+  'p:extLst',
+];
+
+/** Children of <a:tc> (CT_TableCell), in OOXML schema order. */
+export const A_TC_CHILD_ORDER = ['a:txBody', 'a:tcPr', 'a:extLst'];
+
 export default class XmlElements {
   element: XmlDocument | XmlElement;
 
@@ -175,7 +187,11 @@ export default class XmlElements {
     let txBody = this.element.getElementsByTagName('p:txBody')[0];
     if (!txBody) {
       txBody = this.document.createElement('p:txBody');
-      this.element.appendChild(txBody);
+      XmlHelper.insertInSchemaOrder(
+        this.element as XmlElement,
+        txBody,
+        P_SP_CHILD_ORDER,
+      );
 
       const bodyPr = this.document.createElement('a:bodyPr');
       txBody.appendChild(bodyPr);
@@ -218,15 +234,29 @@ export default class XmlElements {
     return txBody;
   }
 
-  createBodyProperties(txBody: XmlElement): XmlElement {
-    const bodyPr = this.document.createElement('a:bodyPr');
-    txBody.appendChild(bodyPr);
-    return bodyPr;
+  /** An empty text body for a table cell without one. */
+  tableCellTextBody(): void {
+    const txBody = this.document.createElement('a:txBody');
+    ['a:bodyPr', 'a:lstStyle', 'a:p'].forEach((tag) =>
+      txBody.appendChild(this.document.createElement(tag)),
+    );
+    XmlHelper.insertInSchemaOrder(
+      this.element as XmlElement,
+      txBody,
+      A_TC_CHILD_ORDER,
+    );
+  }
+
+  tableCellProperties(): void {
+    XmlHelper.insertInSchemaOrder(
+      this.element as XmlElement,
+      this.document.createElement('a:tcPr'),
+      A_TC_CHILD_ORDER,
+    );
   }
 
   addBulletList(list: BulletListContent): void {
     const txBody = this.createTextBody();
-    this.createBodyProperties(txBody);
     this.processList(txBody, list, 0);
   }
 
@@ -241,7 +271,8 @@ export default class XmlElements {
       } else {
         const p = this.createParagraph(level);
         const r = this.createTextRun(String(item));
-        p.appendChild(r);
+        const end = p.getElementsByTagName('a:endParaRPr')[0];
+        p.insertBefore(r, end ?? null);
         txBody.appendChild(p);
       }
     });
@@ -265,8 +296,9 @@ export default class XmlElements {
       }
       p.insertBefore(newPPr, p.firstChild);
     }
-    const runs = p.getElementsByTagName('a:r');
-    XmlHelper.sliceCollection(runs, 0);
+    ['a:r', 'a:br', 'a:fld'].forEach((tag) =>
+      XmlHelper.sliceCollection(p.getElementsByTagName(tag), 0),
+    );
     return p;
   }
 
@@ -645,7 +677,10 @@ export default class XmlElements {
   tableCellBorder(tag: 'a:lnL' | 'a:lnR' | 'a:lnT' | 'a:lnB') {
     const doc = new DOMParser().parseFromString(lnLRTB, 'application/xml');
     const ele = doc.getElementsByTagName(tag)[0] as unknown as Node;
-    const firstChild = this.element.firstChild;
-    this.element.insertBefore(ele.cloneNode(true), firstChild);
+    XmlHelper.insertInSchemaOrder(
+      this.element as XmlElement,
+      ele.cloneNode(true) as unknown as XmlElement,
+      ['a:lnL', 'a:lnR', 'a:lnT', 'a:lnB'],
+    );
   }
 }

@@ -80,6 +80,8 @@ export const shapeTypeDetectors: ShapeTypeDetector[] = [
           element,
           'hyperlink',
         );
+        // an action button (r:id="") or a mouse-over link only
+        if (!target) return { type: ElementType.Shape };
         return {
           type: ElementType.Hyperlink,
           target,

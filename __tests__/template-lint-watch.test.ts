@@ -133,6 +133,42 @@ describe('lint --watch', () => {
     await watch.stop();
   });
 
+  test.each([
+    ['broken', '{ "user": '],
+    ['missing', undefined],
+  ])('a data file of the config that is %s at the start', async (_name, content) => {
+    const data = path.join(dir, 'data.json');
+    fs.writeFileSync(path.join(dir, 'deck.pptx'), clean);
+    if (content) fs.writeFileSync(data, content);
+    const config = path.join(dir, 'config.json');
+    fs.writeFileSync(
+      config,
+      JSON.stringify({ templates: [{ files: '*.pptx', data: 'data.json' }] }),
+    );
+    const watch = startWatch('--config', config);
+    await watch.runs(1);
+    expect(watch.out.stderr).toContain('data.json');
+    expect(watch.out.stdout).toContain('Watching 3 file(s)');
+
+    fs.writeFileSync(data, JSON.stringify({ user: { name: 'Ada' } }));
+    await watch.runs(2);
+    expect(watch.last()).toBe('No problems found in 1 file(s)\n');
+    await watch.stop();
+  });
+
+  test('a config whose patterns match no deck yet', async () => {
+    const config = path.join(dir, 'config.json');
+    fs.writeFileSync(config, JSON.stringify({ templates: [{ files: '*.pptx' }] }));
+    const watch = startWatch('--config', config);
+    await watch.runs(1);
+    expect(watch.out.stderr).toContain('no file matches its patterns');
+
+    fs.writeFileSync(path.join(dir, 'deck.pptx'), clean);
+    await watch.runs(2);
+    expect(watch.last()).toBe('No problems found in 1 file(s)\n');
+    await watch.stop();
+  });
+
   test('retries a file caught mid-save instead of reporting it', async () => {
     const file = path.join(dir, 'deck.pptx');
     fs.writeFileSync(file, clean);

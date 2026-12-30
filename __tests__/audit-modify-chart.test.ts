@@ -8,7 +8,7 @@ import Automizer, {
   read,
   WorkbookData,
 } from '../src/index';
-import { ShapeModificationCallback } from '../src/types/types';
+import { ShapeModificationCallback, Workbook } from '../src/types/types';
 
 /**
  * Regression tests of the audit: chart cache, ranges and the embedded
@@ -294,6 +294,30 @@ test('a null value of an earlier run can be filled again', async () => {
   expect(cell(sheet, 'B5').textContent).toBe('8');
 });
 
+test('left out cells of a sheet cannot fill the memory', () => {
+  const readRows = (count: number) => {
+    const rows = Array.from(
+      { length: count },
+      (_, i) => `<row><c r="XFD${i + 1}"><v>1</v></c></row>`,
+    );
+    const sheet = new DOMParser().parseFromString(
+      `<sheetData>${rows.join('')}</sheetData>`,
+      'application/xml',
+    );
+    const workbookData: WorkbookData = [];
+    read.readWorkbookData(workbookData)(null, null, {
+      sheet,
+    } as unknown as Workbook);
+    return workbookData;
+  };
+
+  const [row] = readRows(1);
+  expect(row).toHaveLength(16384);
+  expect(row[16383]).toBe(1);
+  // 16,383 empty cells per row
+  expect(() => readRows(62)).toThrow(/leaves out more than 1000000 cells/);
+});
+
 test('a data label suffix is sanitized and in schema order', async () => {
   const chartData = data([1]);
   chartData.categories[0].styles = [
@@ -443,3 +467,343 @@ test('charts with many categories are filled in linear time', async () => {
   expect(duration).toBeLessThan(10000);
   expect(waterfall.chart.all('cx:pt')).toHaveLength(2 * count);
 }, 90000);
+
+const childNames = (element: XmlElement) =>
+  Array.from(element.childNodes).map((node) => node.nodeName);
+
+const direct = (element: XmlElement, tag: string) =>
+  Array.from(element.childNodes).find(
+    (node) => node.nodeName === tag,
+  ) as XmlElement;
+
+/** Edit the chart as the template would have it, before the modifiers run. */
+const editChart =
+  (edit: (chart: XmlElement) => void) => (_: XmlElement, chart: XmlElement) =>
+    edit(chart);
+
+test.each(['a:gradFill', 'a:noFill', null])(
+  'a series color replaces the fill of the series (%s), not of its outline',
+  async (existing) => {
+    const styled = data([1]);
+    styled.series[0].style = { color: { type: 'srgbClr', value: 'FF0000' } };
+    const { chart } = await fill(
+      'ChartBarsStacked.pptx',
+      'BarsStacked',
+      [
+        editChart((xml) => {
+          const spPr = direct(xml.getElementsByTagName('c:ser')[0], 'c:spPr');
+          while (spPr.firstChild) spPr.removeChild(spPr.firstChild);
+          const doc = spPr.ownerDocument;
+          if (existing) spPr.appendChild(doc.createElement(existing));
+          const color = doc.createElement('a:srgbClr');
+          color.setAttribute('val', '00FF00');
+          spPr
+            .appendChild(doc.createElement('a:ln'))
+            .appendChild(doc.createElement('a:solidFill'))
+            .appendChild(color);
+        }),
+        modify.setChartData(styled),
+      ],
+      'audit-modify-chart-series-fill.test.pptx',
+    );
+
+    const spPr = direct(chart.all('c:ser')[0], 'c:spPr');
+    expect(childNames(spPr)).toEqual(['a:solidFill', 'a:ln']);
+    expect(
+      chart.all('a:srgbClr', spPr).map((color) => color.getAttribute('val')),
+    ).toEqual(['FF0000', '00FF00']);
+  },
+);
+
+test('each series of an extended chart has its own values', async () => {
+  const series = async (count: number) => {
+    const { chart } = await fill(
+      'ChartWaterfall.pptx',
+      'Waterfall 1',
+      [
+        // a template with more series than the data
+        modify.setExtendedChartData(data([0, 0], ['x', 'y', 'z'])),
+        modify.setExtendedChartData({
+          series: ['A', 'B'].slice(0, count).map((label) => ({ label })),
+          categories: [
+            { label: 'one', values: [1, 10].slice(0, count) },
+            { label: 'two', values: [2, 20].slice(0, count) },
+          ],
+        }),
+      ],
+      `audit-modify-chart-extended-${count}.test.pptx`,
+    );
+    const values = chart
+      .all('cx:data')
+      .map((entry) => [
+        entry.getAttribute('id'),
+        chart
+          .all('cx:pt', chart.all('cx:numDim', entry)[0])
+          .map((pt) => pt.textContent),
+      ]);
+    return {
+      values,
+      refs: chart.all('cx:dataId').map((dataId) => dataId.getAttribute('val')),
+    };
+  };
+
+  expect(await series(1)).toEqual({ values: [['0', ['1', '2']]], refs: ['0'] });
+  expect(await series(2)).toEqual({
+    values: [
+      ['0', ['1', '2']],
+      ['1', ['10', '20']],
+    ],
+    refs: ['0', '1'],
+  });
+});
+
+test('an empty point of an extended chart can be filled', async () => {
+  const { chart } = await fill(
+    'ChartWaterfall.pptx',
+    'Waterfall 1',
+    [
+      editChart((xml) =>
+        Array.from(xml.getElementsByTagName('cx:pt')).forEach((pt) => {
+          while (pt.firstChild) pt.removeChild(pt.firstChild);
+        }),
+      ),
+      modify.setExtendedChartData(data([5, null])),
+    ],
+    'audit-modify-chart-extended-empty-point.test.pptx',
+  );
+
+  expect(points(chart, chart.all('cx:numDim')[0], 'cx:pt')).toEqual([
+    ['0', '5'],
+    ['1', ''],
+  ]);
+});
+
+test.each([
+  [undefined, '4'],
+  [2, '2'],
+  [0, '0'],
+])('setWaterFallColumnTotalToLast(%s)', async (index, expected) => {
+  const { chart } = await fill(
+    'ChartWaterfall.pptx',
+    'Waterfall 1',
+    [
+      modify.setExtendedChartData(data([1, 2, 3, 4, 5])),
+      modify.setWaterFallColumnTotalToLast(index),
+    ],
+    'audit-modify-chart-total.test.pptx',
+  );
+
+  expect(chart.all('cx:idx').map((idx) => idx.getAttribute('val'))).toEqual([
+    expected,
+  ]);
+});
+
+test('setDataLabelAttributes changes the series, not a label of one point', async () => {
+  const flags = ['c:showVal', 'c:showSerName'];
+  const labels = async (callbacks: unknown[]) => {
+    const { chart } = await fill(
+      'ChartBarsStackedLabels.pptx',
+      'BarsStackedFmtLabels',
+      callbacks,
+      'audit-modify-chart-point-label.test.pptx',
+      2,
+    );
+    const dLbls = chart
+      .all('c:dLbls')
+      .find((element) => direct(element, 'c:dLbl'));
+    return [dLbls, direct(dLbls, 'c:dLbl')].map((element) =>
+      flags.map((tag) => direct(element, tag)?.getAttribute('val')),
+    );
+  };
+  const [, point] = await labels([]);
+
+  expect(
+    await labels([
+      modify.setDataLabelAttributes({ showVal: false, showSerName: true }),
+    ]),
+  ).toEqual([['0', '1'], point]);
+});
+
+test('setChartTitle replaces the whole title of the chart only', async () => {
+  const titles = async (edit: (title: XmlElement) => void) => {
+    const { chart } = await fill(
+      'ChartBarsStacked.pptx',
+      'BarsStacked',
+      [
+        editChart((xml) => {
+          const element = xml.getElementsByTagName('c:chart')[0];
+          const doc = element.ownerDocument;
+          const add = (parent: XmlElement, tag: string) =>
+            parent.appendChild(doc.createElement(tag)) as XmlElement;
+          const old = direct(element, 'c:title');
+          if (old) element.removeChild(old);
+          const title = doc.createElement('c:title');
+          const rich = add(add(title, 'c:tx'), 'c:rich');
+          add(rich, 'a:bodyPr');
+          const p = add(rich, 'a:p');
+          ['Old', ' title'].forEach((text) => {
+            add(add(p, 'a:r'), 'a:t').textContent = text;
+          });
+          edit(title);
+        }),
+        modify.setChartTitle('New & short'),
+      ],
+      'audit-modify-chart-title.test.pptx',
+    );
+    return chart
+      .all('c:title')
+      .map((title) => [title.parentNode.nodeName, title.textContent]);
+  };
+
+  expect(
+    await titles((title) => {
+      const chart = title.ownerDocument.getElementsByTagName('c:chart')[0];
+      chart.insertBefore(title, chart.firstChild);
+    }),
+  ).toEqual([['c:chart', 'New & short']]);
+  expect(
+    await titles((title) => {
+      const axis = title.ownerDocument.getElementsByTagName('c:valAx')[0];
+      axis.insertBefore(title, direct(axis, 'c:numFmt'));
+    }),
+  ).toEqual([['c:valAx', 'Old title']]);
+});
+
+test('readWorkbookData keeps columns and texts', async () => {
+  const template = await editSheet((xml) =>
+    xml
+      .replace(/<c r="B2".*?<\/c>/, '')
+      .replace(
+        /<c r="A3".*?<\/c>/,
+        '<c r="A3" t="str"><f>"007"</f><v>007</v></c>',
+      )
+      .replace(
+        /<c r="A4".*?<\/c>/,
+        '<c r="A4" t="inlineStr"><is><r><t>We</t></r><r><t>st</t></r>' +
+          '<rPh sb="0" eb="1"><t>x</t></rPh></is></c>',
+      )
+      .replace(/<c r="B4".*?<\/c>/, '<c r="B4" t="e"><v>#N/A</v></c>')
+      .replace(/<c r="A5".*?<\/c><c r="B5".*?<\/c>/, ''),
+  );
+  const workbookData: WorkbookData = [];
+  let lookups = 0;
+  await fill(
+    template,
+    'BarsStacked',
+    [
+      (_: XmlElement, __: XmlElement, workbook: Workbook) => {
+        const strings = workbook.sharedStrings;
+        const find = strings.getElementsByTagName.bind(strings);
+        strings.getElementsByTagName = (tag: string) => {
+          lookups++;
+          return find(tag);
+        };
+        read.readWorkbookData(workbookData)(undefined, undefined, workbook);
+        strings.getElementsByTagName = find;
+      },
+    ],
+    'audit-modify-chart-read.test.pptx',
+  );
+
+  expect(workbookData.slice(1).map((row) => row.slice(0, 2))).toEqual([
+    ['Kategorie 1', null],
+    ['007', 10],
+    ['West', '#N/A'],
+    [null, null],
+  ]);
+  expect(workbookData[1][2]).toBe(20);
+  expect(typeof workbookData[4][2]).toBe('number');
+  // each search walks all strings
+  expect(lookups).toBe(1);
+});
+
+test.each(['$A$4', 'A4', 'A$4'])(
+  'ranges follow the data if the template has it at %s',
+  async (address) => {
+    const { chart, sheet } = await fill(
+      'ChartBarsStacked.pptx',
+      'BarsStacked',
+      [
+        editChart((xml) =>
+          Array.from(xml.getElementsByTagName('c:f')).forEach((f) => {
+            f.textContent = `Tabelle1!${address}`;
+          }),
+        ),
+        modify.setChartData(data([5, 6])),
+      ],
+      'audit-modify-chart-range-row.test.pptx',
+    );
+
+    expect(chart.all('c:f').map((f) => f.textContent)).toEqual([
+      'Tabelle1!$B$1',
+      'Tabelle1!$A$2:$A$3',
+      'Tabelle1!$B$2:$B$3',
+    ]);
+    expect(cell(sheet, 'B3').textContent).toBe('6');
+  },
+);
+
+test('a series without a name gets the label and keeps its categories', async () => {
+  const { chart } = await fill(
+    'ChartBarsStacked.pptx',
+    'BarsStacked',
+    [
+      editChart((xml) => {
+        const [first, second] = Array.from(xml.getElementsByTagName('c:ser'));
+        first.removeChild(direct(first, 'c:tx'));
+        // a name that is not linked to the sheet
+        const tx = direct(second, 'c:tx');
+        while (tx.firstChild) tx.removeChild(tx.firstChild);
+        tx.appendChild(tx.ownerDocument.createElement('c:v'));
+      }),
+      modify.setChartData(data([1, 2], ['A', 'B'])),
+    ],
+    'audit-modify-chart-unnamed.test.pptx',
+  );
+
+  chart.all('c:ser').forEach((series, s) => {
+    expect(childNames(series).slice(0, 3)).toEqual([
+      'c:idx',
+      'c:order',
+      'c:tx',
+    ]);
+    expect(direct(series, 'c:tx').textContent).toBe(['A', 'B'][s]);
+    const categories = direct(series, 'c:cat');
+    expect(chart.all('c:f', categories)[0].textContent).toBe(
+      'Tabelle1!$A$2:$A$3',
+    );
+    expect(points(chart, categories)).toEqual([
+      ['0', 'cat 1'],
+      ['1', 'cat 2'],
+    ]);
+  });
+});
+
+test.each([
+  ['ChartScatter.pptx', 'Scatter', modify.setChartScatter, []],
+  ['ChartBubbles.pptx', 'Bubbles', modify.setChartBubbles, ['c:bubbleSize']],
+])('%s takes a null point', async (template, shape, modifier, extra) => {
+  const { chart } = await fill(
+    template,
+    shape,
+    [
+      modifier({
+        series: [{ label: 'A' }],
+        categories: [
+          { label: '1', values: [{ x: 1, y: 1, size: 1 }] },
+          { label: '2', values: [null] },
+          { label: '3', values: [{ x: 3, y: 3, size: 3 }] },
+        ],
+      }),
+    ],
+    `audit-modify-chart-null-${shape}.test.pptx`,
+  );
+
+  ['c:xVal', 'c:yVal', ...extra].forEach((tag) =>
+    expect(points(chart, chart.all(tag)[0])).toEqual([
+      ['0', '1'],
+      ['1', ''],
+      ['2', '3'],
+    ]),
+  );
+});

@@ -5,7 +5,8 @@ import {
   MultiTextRun,
   MultiTextSpacing,
 } from '../interfaces/imulti-text';
-import ModifyTextHelper from './modify-text-helper';
+import ModifyTextHelper, { RPR_CHILD_ORDER } from './modify-text-helper';
+import { A_TC_CHILD_ORDER, P_SP_CHILD_ORDER } from './xml-elements';
 import { XmlHelper } from './xml-helper';
 import { assertLinkScheme } from '../extensions/link-scheme';
 import { XmlRelationshipHelper } from './xml-relationship-helper';
@@ -47,6 +48,8 @@ export class MultiTextHelper {
   private element: XmlElement;
   private document: XmlDocument;
   private relationElement?: XmlElement;
+  /** Fill of the existing text, for runs without a color of their own. */
+  private defaultFill?: XmlElement;
 
   constructor(
     element: XmlElement,
@@ -103,20 +106,8 @@ export class MultiTextHelper {
           defaultStyle.size = parseInt(fontSize);
         }
 
-        // Extract color if it exists
-        const solidFill = rPr.getElementsByTagName('a:solidFill')[0];
-        if (solidFill) {
-          const srgbClr = solidFill.getElementsByTagName('a:srgbClr')[0];
-          if (srgbClr) {
-            const colorValue = srgbClr.getAttribute('val');
-            if (colorValue) {
-              defaultStyle.color = {
-                type: 'srgbClr',
-                value: colorValue,
-              };
-            }
-          }
-        }
+        // Kept as an element: theme colors have variants (lumMod, …)
+        this.defaultFill = XmlHelper.getFirstDirectChild(rPr, ['a:solidFill']);
       }
     }
 
@@ -144,7 +135,11 @@ export class MultiTextHelper {
       txBody = this.document.createElement(
         isTableCell ? 'a:txBody' : 'p:txBody',
       );
-      this.element.appendChild(txBody);
+      XmlHelper.insertInSchemaOrder(
+        this.element,
+        txBody,
+        isTableCell ? A_TC_CHILD_ORDER : P_SP_CHILD_ORDER,
+      );
     }
 
     // 3) Ensure required children exist (always DrawingML children)
@@ -297,7 +292,10 @@ export class MultiTextHelper {
       pPr.appendChild(buFont);
 
       const buChar = this.document.createElement('a:buChar');
-      buChar.setAttribute('char', paragraphProps.bulletChar || '•');
+      buChar.setAttribute(
+        'char',
+        XmlHelper.sanitizeAttr(paragraphProps.bulletChar || '•'),
+      );
       pPr.appendChild(buChar);
       return;
     }
@@ -470,6 +468,13 @@ export class MultiTextHelper {
     const styleWithoutHyperlink = { ...style };
     delete styleWithoutHyperlink.hyperlink;
     ModifyTextHelper.style(styleWithoutHyperlink)(rPr);
+    if (!style.color && this.defaultFill) {
+      XmlHelper.insertInSchemaOrder(
+        rPr,
+        this.defaultFill.cloneNode(true) as XmlElement,
+        RPR_CHILD_ORDER,
+      );
+    }
   }
 
   /**

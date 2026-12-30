@@ -124,7 +124,7 @@ export const sha1 = (data: string | Uint8Array): string => {
     .join('');
 };
 
-/** Used for file paths only (fs archives), which the browser lacks. */
+/** Used for fs archives only, which the browser lacks. */
 export const sha256 = (_data: string | Uint8Array): string => unsupported();
 
 /**

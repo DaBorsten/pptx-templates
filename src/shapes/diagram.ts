@@ -15,6 +15,7 @@ import { IShapeAction } from '../interfaces/ishape-action';
 import { RootPresTemplate } from '../interfaces/root-pres-template';
 import IArchive from '../interfaces/iarchive';
 import { TargetByRelIdMap } from '../constants/constants';
+import { recordSlideLinks } from '../extensions/slide-references';
 
 const PARTS = ['data', 'colors', 'drawing', 'layout', 'quickStyle'] as const;
 type DiagramPart = (typeof PARTS)[number];
@@ -61,8 +62,9 @@ export class Diagram extends Shape implements IShapeAction {
     await this.prepare(targetTemplate, targetSlideNumber);
     await this.clone();
 
+    // before the old element goes with its parts: the source ids can name them
+    this.setRelIds(this.targetElement.getElementsByTagName('dgm:relIds')[0]);
     await this.replaceIntoSlideTree();
-    await this.updateRelIds();
 
     return this;
   }
@@ -84,7 +86,7 @@ export class Diagram extends Shape implements IShapeAction {
     targetTemplate: RootPresTemplate,
     targetSlideNumber: number,
   ): Promise<Diagram> {
-    await this.prepare(targetTemplate, targetSlideNumber);
+    await this.setTarget(targetTemplate, targetSlideNumber);
     await this.removeFromSlideTree();
 
     return this;
@@ -253,6 +255,7 @@ export class Diagram extends Shape implements IShapeAction {
         target,
         `diagram-${this.targetNumber}`,
       );
+      await recordSlideLinks(this.sourceArchive, this.targetArchive, target);
     }
   }
 

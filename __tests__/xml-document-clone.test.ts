@@ -3,7 +3,11 @@ import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { cloneDocument } from '../src/helper/xml-clone';
 import { parseXml } from '../src/helper/xml-parse-cache';
-import { MAX_DEPTH, parseXmlFast } from '../src/helper/xml-fast-parse';
+import {
+  MAX_DEPTH,
+  normalizeLineEndings,
+  parseXmlFast,
+} from '../src/helper/xml-fast-parse';
 
 /**
  * cloneDocument stands in for parsing the same XML again (the parse cache
@@ -110,7 +114,7 @@ const expectSame = (
   make: (parse: () => AnyNode) => AnyNode,
 ) => {
   const parse = () =>
-    new DOMParser().parseFromString(
+    new DOMParser({ normalizeLineEndings }).parseFromString(
       xml,
       'application/xml',
     ) as unknown as AnyNode;
@@ -296,3 +300,13 @@ test('parseXmlFast never accepts damaged XML xmldom reads differently', () => {
   }
   expect(accepted).toBeGreaterThan(100);
 });
+
+test.each(['', '<!-- left to xmldom -->'])(
+  'only CR and CRLF are line ends, as in XML 1.0: %j',
+  (comment) => {
+    const doc = parseXml(`${comment}<a>1\r\n2\r3\u00854\u20285\u20296</a>`);
+    expect(doc.documentElement.textContent).toBe(
+      '1\n2\n3\u00854\u20285\u20296',
+    );
+  },
+);

@@ -166,9 +166,8 @@ export const makeDirIfNotExists = (dir: string) => {
 };
 
 export const makeDir = (dir: string) => {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir);
-  }
+  // recursive: no error if another process was faster
+  fs.mkdirSync(dir, { recursive: true });
 };
 
 export const copyDir = async (src: string, dest: string) => {

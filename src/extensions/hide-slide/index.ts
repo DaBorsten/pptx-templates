@@ -65,9 +65,11 @@ const RUN_TEXT = /<a:t(?:\s[^<>]*)?>([^<]*)<\/a:t>/g;
  * its text (the `a:t` runs that paragraphText reads, joined) may hold the
  * keyword, case-insensitive. Joined because spell check splits runs
  * anywhere, also within the keyword (`HI` + `DE-SLIDE`). A character
- * reference may encode a letter of it, so text with one is parsed too.
+ * reference may encode a letter of it, and CDATA is no plain text, so a part
+ * with one of them is parsed too.
  */
 const mayHoldHideTag = (xml: string): boolean => {
+  if (xml.includes('<![CDATA[')) return true;
   let text = '';
   for (const [, run] of xml.matchAll(RUN_TEXT)) text += run;
   return /hide/i.test(text) || text.includes('&#');
@@ -237,28 +239,35 @@ export const stripHideSlideTags = (
   options: RenderTemplateOptions = {},
 ): boolean => {
   const syntax = tagSyntax(options);
-  const strip = (text: string) =>
-    text.replace(syntax.pattern, (raw) =>
-      hideTagsIn(raw, syntax, options).length ? '' : raw,
-    );
   let changed = false;
 
   elements(doc, 'a:p').forEach((paragraph) => {
-    const before = paragraphText(paragraph);
-    if (!hideTagsIn(before, syntax, options).length) return;
+    const tags = Array.from(
+      paragraphText(paragraph).matchAll(syntax.pattern),
+    ).filter(([raw]) => hideTagsIn(raw, syntax, options).length);
+    if (!tags.length) return;
     changed = true;
-    const texts = elements(paragraph, 'a:t');
-    // Tags within one run: removed there, the formatting stays
-    texts.forEach((t) => {
-      t.textContent = strip(t.textContent);
+    // Cut out of the runs they are in: the other text keeps its run
+    let start = 0;
+    let next = 0;
+    elements(paragraph, 'a:t').forEach((t) => {
+      const text = t.textContent;
+      const end = start + text.length;
+      let kept = '';
+      let from = start;
+      for (; next < tags.length && tags[next].index < end; next++) {
+        const tagEnd = tags[next].index + tags[next][0].length;
+        kept += text.slice(
+          from - start,
+          Math.max(from, tags[next].index) - start,
+        );
+        from = Math.min(end, tagEnd);
+        if (tagEnd > end) break; // goes on in the next run
+      }
+      kept += text.slice(from - start);
+      if (kept !== text) t.textContent = kept;
+      start = end;
     });
-    // Tags split across runs: the paragraph's text goes into its first run
-    const joined = paragraphText(paragraph);
-    if (hideTagsIn(joined, syntax, options).length) {
-      texts.forEach((t, i) => {
-        t.textContent = i === 0 ? strip(joined) : '';
-      });
-    }
     const body = paragraph.parentNode as XmlElement;
     const isOnly = elements(body, 'a:p').length === 1;
     if (paragraphText(paragraph).trim() === '' && !isOnly) {

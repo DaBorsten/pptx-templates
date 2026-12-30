@@ -1,6 +1,6 @@
 import { posix } from 'path';
 import JSZip from 'jszip';
-import { readDecoded, readText } from './zip-text';
+import { readText } from './zip-text';
 import { PptPaths } from '../../helper/ppt-paths';
 
 /**
@@ -12,6 +12,12 @@ const loadedRelations = new WeakMap<
   object,
   Map<string, { relation: Relationship; target: string | undefined }[]>
 >();
+
+/**
+ * Loaded rels parts without a link to a slide: most of a template's, and
+ * every render asks again. A changed part is a new object.
+ */
+const withoutSlideLinks = new WeakSet<JSZip.JSZipObject>();
 
 const isLoadedPart = (file: JSZip.JSZipObject | undefined): boolean =>
   (file as unknown as { _data?: { compressedContent?: unknown } })?._data
@@ -37,14 +43,14 @@ export const removeUnreachableParts = async (zip: JSZip): Promise<void> => {
     const loaded = isLoadedPart(file);
     const known = loaded ? loadedRelations.get(file)?.get(part) : undefined;
     if (known) return known;
-    const result = parseRelationships(await readDecoded(zip, relsPath)).map(
-      (relation) => ({
-        relation,
-        target: relation.external
-          ? undefined
-          : resolveTarget(part, relation.target),
-      }),
-    );
+    const result = parseRelationships(
+      (await readText(zip, relsPath)) ?? '',
+    ).map((relation) => ({
+      relation,
+      target: relation.external
+        ? undefined
+        : resolveTarget(part, relation.target),
+    }));
     if (loaded) {
       const byPart = loadedRelations.get(file) ?? new Map();
       byPart.set(part, result);
@@ -72,7 +78,7 @@ export const removeUnreachableParts = async (zip: JSZip): Promise<void> => {
       if (!target || reachable.has(target)) continue;
       if (relation.image && part) {
         used ??= usedIds(
-          await readDecoded(zip, part),
+          (await readText(zip, part)) ?? '',
           relations.map((r) => r.relation),
         );
         if (!used.has(relation.id)) continue;
@@ -118,7 +124,7 @@ const usedIds = (content: string, relations: Relationship[]): Set<string> => {
 };
 
 /**
- * Points the slide links of the deck's slides at slides of the output.
+ * Points the slide links of the deck at slides of the output.
  * They are written as `../slides/slide3.xml`, the part of the template,
  * which renderDeck does not keep: the link reached the template's slide 3
  * unrendered, with its notes and media, also when `slides` left it out.
@@ -126,7 +132,9 @@ const usedIds = (content: string, relations: Relationship[]): Set<string> => {
  * - A link the render added (`{{LINK 3}}`, `<a href="3">`) goes to the 3rd
  *   slide of the output, as documented; without one the render fails.
  * - A link of the template (a jump button) goes to the first copy of the
- *   template slide it pointed at; without one it is removed.
+ *   template slide it pointed at; without one it is removed. The same goes
+ *   for links of every other part: layouts, masters, notes, SmartArt, the
+ *   slides listed in the outline view (`viewProps.xml`).
  *
  * @param template The template as loaded.
  * @param sources The template slide of each output slide, in order.
@@ -149,11 +157,15 @@ export const retargetSlideLinks = async (
     return relation && resolveTarget(presentation, relation.target);
   });
   const slideNumber = (target: string | undefined) =>
-    Number(/slide(\d+)\.xml$/.exec(target ?? '')?.[1]);
+    Number(/slide(\d+)\.xml$/i.exec(target ?? '')?.[1]);
   const isSlideLink = (tag: string) =>
     /\/relationships\/slide$/.test(attribute(tag, 'Type') ?? '') &&
     attribute(tag, 'TargetMode') !== 'External';
 
+  const firstCopy = new Map<number, string>();
+  sources.forEach((source, index) => {
+    if (!firstCopy.has(source)) firstCopy.set(source, slides[index]);
+  });
   for (const [index, slide] of slides.entries()) {
     if (!slide) continue;
     const relsPath = relsOf(slide);
@@ -176,7 +188,7 @@ export const retargetSlideLinks = async (
       const id = attribute(tag, 'Id');
       let to: string | undefined;
       if (own.has(id)) {
-        to = slides[sources.indexOf(own.get(id))];
+        to = firstCopy.get(own.get(id));
         if (!to) {
           removed.push(id);
           return '';
@@ -192,36 +204,81 @@ export const retargetSlideLinks = async (
           );
         }
       }
-      return tag.replace(
-        /(\sTarget\s*=\s*)("[^"]*"|'[^']*')/,
-        `$1"../slides/${posix.basename(to)}"`,
-      );
+      return withTarget(tag, `../slides/${posix.basename(to)}`);
     });
     if (result === rels) continue;
     zip.file(relsPath, result);
-    if (removed.length) {
-      zip.file(
-        slide,
-        withoutLinks((await readText(zip, slide)) ?? '', removed),
-      );
+    await removeLinks(zip, slide, removed);
+  }
+
+  const kept = new Set(slides);
+  for (const relsPath of Object.keys(zip.files)) {
+    const [, folder, file] =
+      /^(.*\/)_rels\/([^/]+)\.rels$/i.exec(relsPath) ?? [];
+    const part = folder + file;
+    // the slides: done above, or template slides nothing reaches any more
+    if (!file || part === presentation || /^ppt\/slides\//i.test(part))
+      continue;
+    const relsFile = zip.files[relsPath];
+    if (withoutSlideLinks.has(relsFile)) continue;
+    const rels = (await readText(zip, relsPath)) ?? '';
+    // the type ends so, unless a character reference encodes a part of it
+    if (!/\/slide["']|&#/.test(rels)) {
+      if (isLoadedPart(relsFile)) withoutSlideLinks.add(relsFile);
+      continue;
     }
+    const removed: string[] = [];
+    const result = rels.replace(RELATIONSHIP, (tag) => {
+      if (!isSlideLink(tag)) return tag;
+      const target = resolveTarget(part, attribute(tag, 'Target') ?? '');
+      if (kept.has(target)) return tag; // the notes of an output slide
+      const to = firstCopy.get(slideNumber(target));
+      if (to) return withTarget(tag, `/${to}`);
+      removed.push(attribute(tag, 'Id'));
+      return '';
+    });
+    if (result === rels) continue;
+    zip.file(relsPath, result);
+    await removeLinks(zip, part, removed);
   }
 };
 
-/** `xml` without the hlinkClick/hlinkHover elements that use `ids`. */
+const withTarget = (relationship: string, target: string): string =>
+  relationship.replace(
+    /(\sTarget\s*=\s*)("[^"]*"|'[^']*')/,
+    (_, name) => `${name}"${target}"`,
+  );
+
+const removeLinks = async (
+  zip: JSZip,
+  part: string,
+  ids: string[],
+): Promise<void> => {
+  const xml = ids.length ? await readText(zip, part) : undefined;
+  if (xml !== undefined) zip.file(part, withoutLinks(xml, ids));
+};
+
+/**
+ * `xml` without the links (hlinkClick, hlinkHover, hlinkMouseOver) and the
+ * outline view's slides (p:sld) that use `ids`.
+ */
 const withoutLinks = (xml: string, ids: string[]): string => {
   const removed = new Set(ids);
   return xml.replace(
     // up to the next link at most, links do not nest: one that never ends (in
     // a comment) must not be searched to the end of the text again and again
-    /(<a:(hlinkClick|hlinkHover)\b[^<>]*?)(?:\/>|>(?:(?!<a:hlink(?:Click|Hover)\b)[\s\S])*?<\/a:\2>)/g,
+    /(<(a:hlink(?:Click|Hover|MouseOver)|p:sld)\b[^<>]*?)(?:\/>|>(?:(?!<(?:a:hlink(?:Click|Hover|MouseOver)|p:sld)\b)[\s\S])*?<\/\2>)/g,
     (link, tag) => (removed.has(attribute(tag, 'r:id')) ? '' : link),
   );
 };
 
+// any XML name, not only \w: `a-b:Relationship`
+const PREFIX = `(?:[^\\s<>/:!?"'=]+:)?`;
+
 // without `<`: a tag that never ends must not be searched to the end of the
 // text again and again
-const RELATIONSHIP = /<(?:\w+:)?Relationship\b[^<>]*>/g;
+const RELATIONSHIP = new RegExp(`<${PREFIX}Relationship\\b[^<>]*>`, 'g');
+const OVERRIDE = new RegExp(`<${PREFIX}Override\\b[^<>]*>`, 'g');
 
 const parseRelationshipTags = (xml: string): string[] =>
   [...xml.matchAll(RELATIONSHIP)].map(([tag]) => tag);
@@ -331,7 +388,7 @@ const removeContentTypeOverrides = async (
   const xml = await readText(zip, '[Content_Types].xml');
   if (xml === undefined) return;
   let changed = false;
-  const result = xml.replace(/<(?:\w+:)?Override\b[^<>]*>/g, (tag) => {
+  const result = xml.replace(OVERRIDE, (tag) => {
     const name = attribute(tag, 'PartName');
     if (!name) return tag;
     let part = name.replace(/^\//, '');

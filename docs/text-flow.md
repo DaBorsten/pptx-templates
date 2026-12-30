@@ -105,12 +105,15 @@ of entries per box is required with `{ measure: false }`.
 
 ## How it measures
 
-Before the boxes are filled, every entry is rendered once into a copy of each
-box. Its paragraphs are broken into lines with the advance widths from the
+While the boxes are filled, each entry is rendered into a copy of the box it
+is tried in. Its paragraphs are broken into lines with the advance widths from the
 font file, the way PowerPoint sets text: at spaces and after hyphens, a word
 longer than the line by characters, and a line height of 1.2 × the font size
 (× the line spacing). Text around the loop, such as a heading above it,
-counts as well. The copies are thrown away; `EXEC` assignments of these trial
+counts as well, on each slide the way it is shown there: a line inside
+`{{IF flowPage == 1}}` takes room on the first slide only. So does a line that
+depends on the place of an entry in its box, such as a separator inside
+`{{IF $idx > 0}}`. The copies are thrown away; `EXEC` assignments of these trial
 renders are undone, so a counter in the loop counts every entry once.
 An entry that renders nothing, because an `{{IF}}` in the loop leaves it out,
 takes no room. A box in a group that was resized is measured at the size it
@@ -297,6 +300,13 @@ as not shown. The second slide repeats as usual while projects are left.
 - Not supported: vertical text, text that does not wrap, columns inside one
   text box (set on the box or inherited from the layout), and `flow()` in
   tables.
+- Text around the loop that takes lines of its own on some slides only must
+  use `flowPage` itself, in the same text box. Not measured per slide: a
+  variable that an `EXEC` elsewhere on the slide sets from `flowPage`, and
+  lines that depend on `flowPages` or `flowRest()`. The list must not depend on
+  `flowPage` (`flow(flowPage == 1 ? a : b)`).
+- A counter that is not set back in each box (`{{EXEC n = 0}}` before the
+  loop) is measured as if it started anew in every box.
 - The [linter](./template-lint.md) reports `flow()` in a table or within a
   paragraph, several lists in one box and an invalid number of entries.
 - Use `slide.modify(modify.renderTemplate(…))`. With `modifyElement()`, the

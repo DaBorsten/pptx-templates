@@ -80,10 +80,15 @@ const sniffExtension = (content: Buffer): string | undefined => {
   return undefined;
 };
 
+// not instanceof: an ArrayBuffer may come from another realm (an iframe)
+const isArrayBuffer = (value: unknown): value is ArrayBuffer =>
+  Object.prototype.toString.call(value) === '[object ArrayBuffer]';
+
+const isUint8Array = (value: unknown): value is Uint8Array =>
+  Object.prototype.toString.call(value) === '[object Uint8Array]';
+
 const isBinary = (value: unknown): value is Buffer | ArrayBuffer | Uint8Array =>
-  Buffer.isBuffer(value) ||
-  value instanceof ArrayBuffer ||
-  value instanceof Uint8Array;
+  isArrayBuffer(value) || isUint8Array(value);
 
 /** `images/logo.png` from `imageRoot`; the path cannot leave that folder. */
 const readImageFile = (file: string, imageRoot: string | undefined) => {
@@ -151,8 +156,8 @@ export const loadImage = (value: unknown, imageRoot?: string): LoadedImage => {
       content = Buffer.from(data, 'base64');
     }
   } else if (Buffer.isBuffer(data)) content = data;
-  else if (data instanceof ArrayBuffer) content = Buffer.from(data);
-  else if (data instanceof Uint8Array) content = Buffer.from(data);
+  else if (isArrayBuffer(data)) content = Buffer.from(data);
+  else if (isUint8Array(data)) content = Buffer.from(data);
   else {
     throw new Error(
       'IMAGE: "data" must be a Buffer, a data URL, base64 or a file path',
@@ -240,10 +245,14 @@ const geometryFor = (spec: TemplateImage, size: { cx: number; cy: number }) => {
 };
 
 /** shape/cornerRadius/shapeAdjustments and border of an IMAGE picture. */
-const styleShape = (picture: XmlElement, image: LoadedImage, box: Frame) => {
+const styleShape = (
+  picture: XmlElement,
+  image: LoadedImage,
+  shown: { cx: number; cy: number },
+) => {
   const { spec } = image;
   const spPr = XmlHelper.getFirstDirectChild(picture, ['p:spPr']);
-  applyGeometry(spPr, geometryFor(spec, box));
+  applyGeometry(spPr, geometryFor(spec, shown));
   applyBorder(picture, spec);
 };
 
@@ -425,11 +434,18 @@ export const placeImages = async (
     );
   }
   const slotWidth = frame.cx / images.length;
+  // A size and a ratio are meant as shown; the groups around stretch the box
+  const { sx, sy } = groupScale(shape);
   let anchor = shape.nextSibling;
 
   for (let i = 0; i < images.length; i++) {
     const slot = { ...frame, x: frame.x + i * slotWidth, cx: slotWidth };
-    const size = imageSize(images[i], slot);
+    const shown = imageSize(images[i], {
+      ...slot,
+      cx: slot.cx * sx,
+      cy: slot.cy * sy,
+    });
+    const size = { cx: shown.cx / sx, cy: shown.cy / sy };
     const box = {
       x: slot.x + (slot.cx - size.cx) / 2,
       y: slot.y + (slot.cy - size.cy) / 2,
@@ -443,7 +459,7 @@ export const placeImages = async (
       box,
       nextShapeId(target, shape),
     );
-    styleShape(picture, images[i], box);
+    styleShape(picture, images[i], shown);
     shape.parentNode.insertBefore(picture, anchor);
     anchor = picture.nextSibling;
   }

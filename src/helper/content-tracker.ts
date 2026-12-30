@@ -11,6 +11,7 @@ import { XmlRelationshipHelper } from './xml-relationship-helper';
 import { RelationshipAttribute } from '../types/xml-types';
 import { contentTrack } from '../constants/constants';
 import IArchive from '../interfaces/iarchive';
+import type { SlideLink } from '../extensions/slide-references';
 
 export class ContentTracker {
   archive: IArchive;
@@ -42,6 +43,9 @@ export class ContentTracker {
 
   relationTags = contentTrack();
 
+  /** Links to slides copied from templates, see retargetCopiedSlideLinks(). */
+  slideLinks: SlideLink[] = [];
+
   constructor() {}
 
   reset(): void {
@@ -51,6 +55,7 @@ export class ContentTracker {
       }),
     );
     this.relationTags = contentTrack();
+    this.slideLinks = [];
   }
 
   trackFile(file: string): void {

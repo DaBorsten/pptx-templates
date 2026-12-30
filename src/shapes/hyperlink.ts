@@ -1,7 +1,7 @@
 import { XmlHelper } from '../helper/xml-helper';
 import { XmlRelationshipHelper } from '../helper/xml-relationship-helper';
 import { Shape } from '../classes/shape';
-import { Image } from './image';
+import { GenericShape } from './generic';
 import {
   ImportedElement,
   ShapeModificationCallback,
@@ -65,18 +65,11 @@ export class Hyperlink extends Shape implements IShapeAction {
     targetTemplate: RootPresTemplate,
     targetSlideNumber: number,
   ): Promise<Hyperlink> {
-    await this.prepare(targetTemplate, targetSlideNumber);
-    await this.setTargetElement();
-    await this.appendToSlideTree();
-
-    const slideRelXml = await this.getRelationsElement();
-    ModifyHyperlinkHelper.addHyperlink(
-      this.hyperlinkTarget,
-      this.hyperlinkType === 'internal',
-    )(this.targetElement, slideRelXml);
-
-    // A shape with a hyperlink can have a picture fill or picture bullets.
-    await Image.copyRelationshipsOf(this, targetTemplate, targetSlideNumber);
+    // copies the link as it is in the template, like one of several links
+    await new GenericShape(this.shape, this.targetType).append(
+      targetTemplate,
+      targetSlideNumber,
+    );
 
     return this;
   }
@@ -239,5 +232,13 @@ export class Hyperlink extends Shape implements IShapeAction {
 
     await this.prepare(targetTemplate, targetSlideNumber);
     await this.editTargetHyperlinkRel();
+    if (this.target.type === SLIDE_REL_TYPE) {
+      this.targetArchive.contentTracker?.slideLinks.push({
+        part: this.targetSlideFile,
+        id: this.sourceRid,
+        target: this.target.file,
+        sourceArchive: this.sourceArchive,
+      });
+    }
   }
 }

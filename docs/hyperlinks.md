@@ -23,6 +23,13 @@ slide.modifyElement('TextShape', (element: XmlElement, relation?: XmlElement) =>
 
 The `addHyperlink` function will automatically detect whether the target is an external URL or an internal slide number and set up the appropriate relationship type and attributes.
 
+### Slide links of a template
+
+Slides are numbered anew in the output. `addSlide()` and `addElement()` point a
+slide link of the template at the first copy of its slide, wherever that is. If
+that slide was not added, the link keeps its number, like `addHyperlink(2)`, and
+is removed if the output has no slide of that number.
+
 ## Allowed link schemes
 
 New external links may use `http`, `https`, `mailto` and `tel`. Any other

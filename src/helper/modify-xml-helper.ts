@@ -44,7 +44,11 @@ export default class ModifyXmlHelper {
     if (known) {
       return known;
     }
-    const found = XmlHelper.collectionToArray(parent.getElementsByTagName(tag));
+    let found = XmlHelper.collectionToArray(parent.getElementsByTagName(tag));
+    if (parent.nodeName === 'c:dLbls' && tag !== 'c:dLbl') {
+      // the labels of single points come first, but are not the series' own
+      found = found.filter((e) => !XmlHelper.getClosestParent('c:dLbl', e));
+    }
     if (this.lists) {
       if (!this.lists.has(parent)) {
         this.lists.set(parent, new Map());
@@ -364,6 +368,12 @@ export default class ModifyXmlHelper {
         return new XmlElements(parent).point();
       case 'cx:pt':
         return new XmlElements(parent).extPoint();
+      case 'a:txBody':
+        new XmlElements(parent).tableCellTextBody();
+        return true;
+      case 'a:tcPr':
+        new XmlElements(parent).tableCellProperties();
+        return true;
       case 'a:lnL':
       case 'a:lnR':
       case 'a:lnT':
@@ -404,7 +414,7 @@ export default class ModifyXmlHelper {
   static textContent =
     (value: number | string) =>
     (element: XmlElement): void => {
-      element.firstChild.textContent = XmlHelper.sanitizeText(value);
+      element.textContent = XmlHelper.sanitizeText(value);
     };
   static attribute =
     (attribute: string, value: string | number) =>

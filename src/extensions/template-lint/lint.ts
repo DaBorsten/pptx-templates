@@ -433,7 +433,9 @@ class TemplateLinter {
       tags: this.tagsIn(segment.text).map(({ raw, inner }) => {
         try {
           const { type, code } = this.parse(inner, aliases, raw);
-          return { raw, type, code, calls: flowArguments(inner) };
+          // An ALIAS only names a command; `*name` counts where it stands
+          const calls = type === 'ALIAS' ? [] : flowArguments(code);
+          return { raw, type, code, calls };
         } catch {
           return undefined; // reported at the tag
         }
@@ -1261,9 +1263,13 @@ const runLinter = async (
       linter.lintNotes(name, slideOfPart.get(name), doc);
       continue;
     }
-    const texts = [...descendants(doc, 'a:t'), ...descendants(doc, 'c:v')].map(
-      (t) => t.textContent,
-    );
+    // A tag can be split over the runs of a paragraph
+    const texts = [
+      ...descendants(doc, 'a:p').flatMap((p) =>
+        segmentsOf(p).map((segment) => segment.text),
+      ),
+      ...descendants(doc, 'c:v').map((v) => v.textContent),
+    ];
     linter.lintOtherPart(name, slideOfPart.get(name), texts);
   }
   return linter;

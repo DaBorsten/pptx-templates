@@ -11,7 +11,7 @@ export const lnLRTB = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
                   <a:tcPr>
                     <a:lnL w="35000" cap="flat" cmpd="sng" algn="ctr">
                       <a:solidFill>
-                        <a:srgbClr val="aacc00" /> 
+                        <a:schemeClr val="tx1" />
                       </a:solidFill>
                       <a:prstDash val="solid" /> 
                       <a:round /> 
@@ -20,7 +20,7 @@ export const lnLRTB = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
                     </a:lnL>
                     <a:lnR w="35000" cap="flat" cmpd="sng" algn="ctr">
                       <a:solidFill>
-                        <a:srgbClr val="aacc00" /> 
+                        <a:schemeClr val="tx1" />
                       </a:solidFill>
                       <a:prstDash val="solid" /> 
                       <a:round /> 
@@ -29,7 +29,7 @@ export const lnLRTB = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
                     </a:lnR>
                     <a:lnT w="35000" cap="flat" cmpd="sng" algn="ctr">
                       <a:solidFill>
-                        <a:srgbClr val="aacc00" /> 
+                        <a:schemeClr val="tx1" />
                       </a:solidFill>
                       <a:prstDash val="solid" /> 
                       <a:round /> 
@@ -38,7 +38,7 @@ export const lnLRTB = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
                     </a:lnT>
                     <a:lnB w="35000" cap="flat" cmpd="sng" algn="ctr">
                       <a:solidFill>
-                        <a:srgbClr val="aacc00" /> 
+                        <a:schemeClr val="tx1" />
                       </a:solidFill>
                       <a:prstDash val="solid" /> 
                       <a:round /> 
